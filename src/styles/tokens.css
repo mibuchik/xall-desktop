@@ -485,8 +485,8 @@ button {
 
 .nav-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 2px;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 3px;
   padding: 3px;
   background: rgba(0, 0, 0, 0.14);
   border-radius: var(--radius-md);
@@ -2448,6 +2448,541 @@ button {
   text-align: right;
 }
 
+/* =====================================================================
+   Skills Store View (100 Skills across 10 Themes + Featured Spotlight)
+   ===================================================================== */
+@keyframes xall-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin-icon {
+  animation: xall-spin 0.9s linear infinite;
+}
+
+.store-view {
+  background: var(--bg-canvas);
+}
+
+.store-topbar {
+  min-height: 54px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  background: var(--bg-canvas);
+}
+
+.store-topbar-left,
+.store-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.store-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.store-heading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 15.5px;
+  font-weight: 590;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.store-repo-chip {
+  max-width: 300px;
+}
+
+.store-scope-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+}
+
+.store-scope-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 520;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.store-scope-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.store-scope-btn.active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+.store-scope-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.store-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 240px;
+}
+
+.store-search-box svg {
+  position: absolute;
+  left: 10px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.store-search-box input {
+  width: 100%;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 9px;
+  padding: 6px 10px 6px 30px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.store-search-box input:focus {
+  border-color: var(--accent-border);
+  outline: none;
+}
+
+.store-cats-bar {
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.store-cat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.store-cat-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.store-cat-pill.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.store-pill-count {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.14);
+  color: inherit;
+}
+
+.store-error-banner {
+  padding: 8px 20px;
+  background: var(--danger-soft);
+  border-bottom: 1px solid rgba(217, 119, 112, 0.28);
+  color: var(--danger);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.store-split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.store-catalog {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px 36px;
+}
+
+.store-catalog-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.store-state-box {
+  padding: 48px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  text-align: center;
+}
+
+/* Featured Spotlight Banner ("Рекомендованный скилл" — skill-router) */
+.store-featured-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.store-featured-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.store-featured-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 18px 20px;
+  border-radius: var(--radius-lg);
+  background:
+    linear-gradient(135deg, var(--accent-soft) 0%, transparent 58%),
+    var(--bg-surface);
+  border: 1px solid var(--accent-border);
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 160ms ease, background 140ms ease;
+}
+
+.store-featured-card:hover,
+.store-featured-card.active {
+  border-color: var(--accent);
+}
+
+.store-featured-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.store-featured-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.store-featured-name {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.store-featured-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  max-width: 72ch;
+}
+
+.store-featured-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  flex-shrink: 0;
+  min-width: 156px;
+}
+
+.store-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+/* Thematic Sections & Card Grid */
+.store-theme-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.store-theme-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.store-theme-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.store-theme-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.store-theme-title h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  font-weight: 590;
+  color: var(--text-primary);
+}
+
+.store-theme-title p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.store-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 10px;
+}
+
+.store-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 130ms ease, background 130ms ease, transform 150ms ease;
+}
+
+.store-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+}
+
+.store-card.active {
+  border-color: var(--accent-border);
+  background: var(--bg-elevated);
+}
+
+.store-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.store-card-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.store-card-id {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.store-card-ver {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.store-card-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  flex: 1;
+}
+
+.store-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.store-card-meta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.store-cat-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.store-file-meta {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.store-action-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.store-installed-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.store-installed-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 540;
+  background: var(--diff-add-bg);
+  color: var(--ok);
+  white-space: nowrap;
+}
+
+.store-remove-btn {
+  padding: 4px 6px;
+  color: var(--text-muted);
+}
+
+.store-remove-btn:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+/* Right Live SKILL.md Preview Pane */
+.store-preview-pane {
+  width: 420px;
+  min-width: 340px;
+  max-width: 46%;
+  border-left: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.store-preview-actions {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.store-preview-files {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.store-preview-files-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.store-preview-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 24px;
+  background: var(--bg-canvas);
+}
+
 /* Right Collapsible Inspector */
 .code-inspector {
   width: 45%;
@@ -3280,7 +3815,8 @@ dialog.xall-dialog[open]::backdrop {
 
   .artifact-pane,
   .code-inspector,
-  .ov-panel {
+  .ov-panel,
+  .store-preview-pane {
     animation: xall-pane-slide-in 260ms ease-out backwards;
   }
 

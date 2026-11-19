@@ -9,6 +9,8 @@ import type {
   EffortLevel,
   InitialStatePayload,
   McpServerConfig,
+  SkillInstallScope,
+  StoreSkillItem,
 } from "../src/lib/types";
 import { XaLLApiClient } from "./apiClient";
 import {
@@ -23,6 +25,7 @@ import {
   readSkillContent,
 } from "./codeRunner";
 import { McpHost } from "./mcpHost";
+import { SkillStoreClient } from "./skillStore";
 import { DesktopStore } from "./store";
 
 // Native Wayland rendering on Linux (Niri / Sway / Hyprland / GNOME)
@@ -40,6 +43,7 @@ const apiClient = new XaLLApiClient();
 const mcpHost = new McpHost();
 const codeRunner = new CodeAgentRunner();
 const shellRunner = new ShellTaskRunner();
+const skillStore = new SkillStoreClient();
 
 let mainWindow: BrowserWindow | null = null;
 let quickWindow: BrowserWindow | null = null;
@@ -574,6 +578,53 @@ function registerIpcHandlers(): void {
     const dir = workspaceDir || store.getSettings().workspaceDir || undefined;
     return readSkillContent(skillId, dir);
   });
+
+  ipcMain.handle("store:fetch", async (_ev, opts?: { force?: boolean }) => {
+    const settings = store.getSettings();
+    return await skillStore.fetchMarketplace({
+      repo: settings.skillsRegistryRepo,
+      branch: settings.skillsRegistryBranch,
+      force: opts?.force,
+    });
+  });
+
+  ipcMain.handle("store:preview", async (_ev, skillPath: string) => {
+    const settings = store.getSettings();
+    return await skillStore.previewSkill({
+      repo: settings.skillsRegistryRepo,
+      branch: settings.skillsRegistryBranch,
+      skillPath,
+    });
+  });
+
+  ipcMain.handle(
+    "store:install",
+    async (
+      _ev,
+      params: { skill: StoreSkillItem; scope: SkillInstallScope; workspaceDir?: string },
+    ) => {
+      const settings = store.getSettings();
+      return await skillStore.installSkill({
+        repo: settings.skillsRegistryRepo,
+        branch: settings.skillsRegistryBranch,
+        skill: params.skill,
+        scope: params.scope,
+        workspaceDir: params.workspaceDir || settings.workspaceDir,
+      });
+    },
+  );
+
+  ipcMain.handle(
+    "store:uninstall",
+    (_ev, params: { skillId: string; scope: SkillInstallScope; workspaceDir?: string }) => {
+      const settings = store.getSettings();
+      return skillStore.uninstallSkill({
+        skillId: params.skillId,
+        scope: params.scope,
+        workspaceDir: params.workspaceDir || settings.workspaceDir,
+      });
+    },
+  );
 
   ipcMain.handle("window:control", (event, action: "minimize" | "maximize" | "close") => {
     const win = BrowserWindow.fromWebContents(event.sender);

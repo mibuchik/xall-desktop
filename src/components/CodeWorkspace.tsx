@@ -62,6 +62,7 @@ interface CodeWorkspaceProps {
   demoSlashOpen?: boolean;
   onOpenSettings: () => void;
   onOpenMcpSettings: () => void;
+  onOpenStore: () => void;
   onWorkspaceDirChanged: (dir: string) => void;
 }
 
@@ -215,6 +216,7 @@ export function CodeWorkspace({
   demoSlashOpen,
   onOpenSettings,
   onOpenMcpSettings,
+  onOpenStore,
   onWorkspaceDirChanged,
 }: CodeWorkspaceProps) {
   const urlParams = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -780,6 +782,10 @@ export function CodeWorkspace({
       onOpenMcpSettings();
       return true;
     }
+    if (command === "store") {
+      onOpenStore();
+      return true;
+    }
     if (command === "help") {
       pushSystemNoticeCard("/help", buildSlashHelpMarkdown("code", language));
       return true;
@@ -1148,6 +1154,7 @@ export function CodeWorkspace({
             onRefreshWorkspace={() => void loadWorkspace(dir)}
             onCollapseInspector={() => setInspectorOpen(false)}
             onOpenMcpSettings={onOpenMcpSettings}
+            onOpenStore={onOpenStore}
             onReadSkill={handleReadSkill}
             onInsertSkillCommand={(skillId) => {
               setSlashDismissed(true);

@@ -7,7 +7,9 @@ export type EffortLevel =
   | "ultra"
   | "over_ultra";
 
-export type NavTab = "chat" | "projects" | "code";
+export type NavTab = "chat" | "projects" | "code" | "store";
+
+export type SkillInstallScope = "global" | "repo";
 
 export type AppTheme = "warm-charcoal" | "linear-graphite" | "warm-paper" | "system";
 
@@ -122,6 +124,8 @@ export interface AppSettings {
   recentWorkspaces: string[];
   theme: AppTheme;
   language: AppLanguage;
+  skillsRegistryRepo?: string;
+  skillsRegistryBranch?: string;
 }
 
 export interface ApiHealth {
@@ -218,6 +222,44 @@ export interface SkillEntry {
   description: string;
   source: "global" | "repo";
   filePath: string;
+  installedVersion?: string;
+  installedRepo?: string;
+}
+
+export interface StoreCategory {
+  id: string;
+  name: { ru: string; en: string };
+  description: { ru: string; en: string };
+  icon?: string;
+}
+
+export interface StoreSkillFile {
+  path: string;
+  sha256: string;
+  bytes: number;
+}
+
+export interface StoreSkillItem {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  tags: string[];
+  version: string;
+  featured?: boolean;
+  path: string;
+  totalBytes: number;
+  files: StoreSkillFile[];
+}
+
+export interface StoreMarketplaceManifest {
+  schemaVersion: number;
+  name: string;
+  repo: string;
+  branch: string;
+  updatedAt: string;
+  categories: StoreCategory[];
+  skills: StoreSkillItem[];
 }
 
 export interface InitialStatePayload {
@@ -285,6 +327,18 @@ export interface XaLLDesktopBridge {
   deleteSideQuestion(id: string): Promise<boolean>;
   listSkills(workspaceDir?: string): Promise<SkillEntry[]>;
   readSkill(skillId: string, workspaceDir?: string): Promise<{ content: string; skill: SkillEntry } | null>;
+  fetchSkillStore(opts?: { force?: boolean }): Promise<StoreMarketplaceManifest>;
+  previewStoreSkill(skillPath: string): Promise<{ content: string }>;
+  installStoreSkill(params: {
+    skill: StoreSkillItem;
+    scope: SkillInstallScope;
+    workspaceDir?: string;
+  }): Promise<{ ok: boolean; installedDir?: string; error?: string }>;
+  uninstallStoreSkill(params: {
+    skillId: string;
+    scope: SkillInstallScope;
+    workspaceDir?: string;
+  }): Promise<{ ok: boolean; error?: string }>;
   windowControl(action: "minimize" | "maximize" | "close"): Promise<void>;
 }
 

@@ -23,6 +23,7 @@ import {
   Send,
   Square,
   SquareTerminal,
+  Store,
   Terminal,
   Trash2,
   Undo2,
@@ -88,6 +89,7 @@ interface CodeOverviewPanelProps {
   onRefreshWorkspace: () => void;
   onCollapseInspector: () => void;
   onOpenMcpSettings: () => void;
+  onOpenStore: () => void;
   onReadSkill: (skillId: string) => Promise<{ content: string; skill: SkillEntry } | null>;
   onInsertSkillCommand: (skillId: string) => void;
   onToggleAttachFile: (relPath: string) => void;
@@ -233,6 +235,7 @@ export function CodeOverviewPanel({
   onRefreshWorkspace,
   onCollapseInspector,
   onOpenMcpSettings,
+  onOpenStore,
   onReadSkill,
   onInsertSkillCommand,
   onToggleAttachFile,
@@ -1072,6 +1075,10 @@ export function CodeOverviewPanel({
             <span className="ov-ext-label">
               {t.ovSkills} <span className="ov-count">{skills.length}</span>
             </span>
+            <button type="button" className="btn-secondary" onClick={onOpenStore}>
+              <Store size={13} />
+              {t.storeOpenStore}
+            </button>
           </div>
 
           {skills.length > 0 ? (

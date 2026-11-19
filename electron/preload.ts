@@ -85,6 +85,10 @@ const bridge: XaLLDesktopBridge = {
   deleteSideQuestion: (id) => ipcRenderer.invoke("code:side-delete", id),
   listSkills: (workspaceDir?: string) => ipcRenderer.invoke("skills:list", workspaceDir),
   readSkill: (skillId: string, workspaceDir?: string) => ipcRenderer.invoke("skills:read", skillId, workspaceDir),
+  fetchSkillStore: (opts) => ipcRenderer.invoke("store:fetch", opts),
+  previewStoreSkill: (skillPath: string) => ipcRenderer.invoke("store:preview", skillPath),
+  installStoreSkill: (params) => ipcRenderer.invoke("store:install", params),
+  uninstallStoreSkill: (params) => ipcRenderer.invoke("store:uninstall", params),
 
   windowControl: (action) => ipcRenderer.invoke("window:control", action),
 };

@@ -14,6 +14,7 @@ export interface UiStrings {
   tabChat: string;
   tabProjects: string;
   tabCode: string;
+  tabStore: string;
   filterChats: string;
   recentChats: string;
   noMatchingChats: string;
@@ -185,6 +186,32 @@ export interface UiStrings {
   slashCatSession: string;
   slashTriggerTitle: string;
 
+  // Skills Store
+  storeTitle: string;
+  storeSubtitle: (count: number, repo: string) => string;
+  storeFeaturedBadge: string;
+  storeSearchPlaceholder: string;
+  storeAllCategories: string;
+  storeInstalledFilter: string;
+  storeScopeGlobal: string;
+  storeScopeRepo: string;
+  storeInstall: string;
+  storeInstalling: string;
+  storeInstalled: string;
+  storeUpdate: string;
+  storeUninstall: string;
+  storePreview: string;
+  storeLoading: string;
+  storeLoadError: string;
+  storeRetry: string;
+  storeEmptyMatch: string;
+  storeFilesCount: (n: number) => string;
+  storeOpenStore: string;
+  storeRegistryRepoLabel: string;
+  storePreviewLoading: string;
+  storePreviewFilesTitle: string;
+  storeInstalledIn: (scope: "global" | "repo") => string;
+
   // Settings dialog
   settingsTitle: string;
   tabAppearance: string;
@@ -252,6 +279,7 @@ const RU: UiStrings = {
   tabChat: "Чат",
   tabProjects: "Проекты",
   tabCode: "Код",
+  tabStore: "Магазин",
   filterChats: "Поиск чатов...",
   recentChats: "Недавние чаты",
   noMatchingChats: "Ничего не найдено.",
@@ -482,6 +510,31 @@ const RU: UiStrings = {
   slashCatSession: "Сессия и режимы",
   slashTriggerTitle: "Открыть список / команд",
 
+  storeTitle: "Магазин скиллов",
+  storeSubtitle: (count, repo) => `${count} скиллов · GitHub: ${repo}`,
+  storeFeaturedBadge: "Рекомендованный скилл",
+  storeSearchPlaceholder: "Поиск по скиллам, тегам и темам...",
+  storeAllCategories: "Все темы",
+  storeInstalledFilter: "Установленные",
+  storeScopeGlobal: "Глобально (~/.agents)",
+  storeScopeRepo: "Репозиторий (.agents)",
+  storeInstall: "Скачать",
+  storeInstalling: "Скачивание...",
+  storeInstalled: "Установлен",
+  storeUpdate: "Обновить",
+  storeUninstall: "Удалить",
+  storePreview: "Открыть SKILL.md",
+  storeLoading: "Загрузка каталога скиллов с GitHub...",
+  storeLoadError: "Не удалось загрузить каталог скиллов",
+  storeRetry: "Повторить",
+  storeEmptyMatch: "По этому запросу скиллов не найдено.",
+  storeFilesCount: (n) => `${n} ${ruFilesWord(n)}`,
+  storeOpenStore: "Магазин скиллов",
+  storeRegistryRepoLabel: "GitHub-репозиторий магазина скиллов (owner/repo)",
+  storePreviewLoading: "Загрузка SKILL.md с GitHub...",
+  storePreviewFilesTitle: "Файлы в пакете",
+  storeInstalledIn: (scope) => (scope === "repo" ? "В текущем репо (.agents/skills)" : "Глобально (~/.agents/skills)"),
+
   settingsTitle: "Настройки XaLL Desktop",
   tabAppearance: "Внешний вид",
   tabApi: "XaLL API",
@@ -546,6 +599,7 @@ const EN: UiStrings = {
   tabChat: "Chat",
   tabProjects: "Projects",
   tabCode: "Code",
+  tabStore: "Store",
   filterChats: "Filter chats...",
   recentChats: "Recent chats",
   noMatchingChats: "No matching conversations.",
@@ -775,6 +829,31 @@ const EN: UiStrings = {
   slashCatWorkflow: "AI Workflows",
   slashCatSession: "Session & Modes",
   slashTriggerTitle: "Open / slash commands",
+
+  storeTitle: "Skills Store",
+  storeSubtitle: (count, repo) => `${count} skills · GitHub: ${repo}`,
+  storeFeaturedBadge: "Recommended Skill",
+  storeSearchPlaceholder: "Search skills, tags, and themes...",
+  storeAllCategories: "All themes",
+  storeInstalledFilter: "Installed",
+  storeScopeGlobal: "Global (~/.agents)",
+  storeScopeRepo: "Repository (.agents)",
+  storeInstall: "Download",
+  storeInstalling: "Downloading...",
+  storeInstalled: "Installed",
+  storeUpdate: "Update",
+  storeUninstall: "Remove",
+  storePreview: "Preview SKILL.md",
+  storeLoading: "Fetching skills catalog from GitHub...",
+  storeLoadError: "Failed to load skills catalog",
+  storeRetry: "Retry",
+  storeEmptyMatch: "No skills match your filter.",
+  storeFilesCount: (n) => `${n} ${n === 1 ? "file" : "files"}`,
+  storeOpenStore: "Skills Store",
+  storeRegistryRepoLabel: "Skills Store GitHub Repository (owner/repo)",
+  storePreviewLoading: "Loading SKILL.md from GitHub...",
+  storePreviewFilesTitle: "Bundled files",
+  storeInstalledIn: (scope) => (scope === "repo" ? "In current repo (.agents/skills)" : "Global (~/.agents/skills)"),
 
   settingsTitle: "XaLL Desktop Settings",
   tabAppearance: "Appearance",

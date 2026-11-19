@@ -523,12 +523,29 @@ function scanSkillsDirectory(baseDir: string, source: "global" | "repo"): SkillE
       if (!fs.existsSync(skillFile)) continue;
       const raw = fs.readFileSync(skillFile, "utf-8").slice(0, 8192);
       const parsed = parseSkillFrontmatter(raw, child.name);
+      let installedVersion: string | undefined;
+      let installedRepo: string | undefined;
+      const metaPath = path.join(skillDir, ".xall-store.json");
+      if (fs.existsSync(metaPath)) {
+        try {
+          const meta = JSON.parse(fs.readFileSync(metaPath, "utf-8")) as {
+            version?: string;
+            repo?: string;
+          };
+          installedVersion = meta.version;
+          installedRepo = meta.repo;
+        } catch {
+          // ignore invalid metadata
+        }
+      }
       entries.push({
         id: child.name,
         name: parsed.name,
         description: parsed.description,
         source,
         filePath: skillFile,
+        installedVersion,
+        installedRepo,
       });
     } catch {
       // ignore unreadable or broken symlinks

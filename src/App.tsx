@@ -8,6 +8,7 @@ import { ProjectsView } from "./components/ProjectsView";
 import { QuickEntry } from "./components/QuickEntry";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
+import { SkillsStoreView } from "./components/SkillsStoreView";
 import { XaLLMark } from "./components/XaLLMark";
 import { extractThreadArtifacts } from "./lib/artifacts";
 import { createBrowserDemoBridge } from "./lib/demoBridge";
@@ -118,7 +119,7 @@ export function App() {
         }));
       }
       const qTab = urlParams.get("tab");
-      if (qTab === "projects" || qTab === "code" || qTab === "chat") {
+      if (qTab === "projects" || qTab === "code" || qTab === "chat" || qTab === "store") {
         setActiveTab(qTab);
       }
       const qDialog = urlParams.get("dialog");
@@ -458,6 +459,10 @@ export function App() {
       setActiveTab("projects");
       return true;
     }
+    if (command === "store") {
+      setActiveTab("store");
+      return true;
+    }
     if (command === "settings") {
       setSettingsInitialTab("appearance");
       setSettingsOpen(true);
@@ -753,11 +758,27 @@ export function App() {
                 setSettingsInitialTab("mcp");
                 setSettingsOpen(true);
               }}
+              onOpenStore={() => setActiveTab("store")}
               onWorkspaceDirChanged={(dir) => {
                 void bridge.saveSettings({ workspaceDir: dir }).then((next) => {
                   setSettings(next);
                   void bridge.listSkills(dir).then(setSkills);
                 });
+              }}
+            />
+          ) : null}
+
+          {activeTab === "store" ? (
+            <SkillsStoreView
+              t={t}
+              language={settings.language || "ru"}
+              bridge={bridge}
+              installedSkills={skills}
+              workspaceDir={settings.workspaceDir}
+              registryRepo={settings.skillsRegistryRepo || "mibuchik/xall-skills"}
+              onSkillsChanged={async () => {
+                const refreshed = await bridge.listSkills(settings.workspaceDir || undefined);
+                setSkills(refreshed);
               }}
             />
           ) : null}

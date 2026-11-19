@@ -356,6 +356,16 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
     },
   },
   {
+    id: "store",
+    command: "store",
+    scopes: ["code", "chat"],
+    category: "session",
+    description: {
+      ru: "Открыть «Магазин скиллов» (100 скиллов с GitHub)",
+      en: "Open the Skills Store (100 skills from GitHub)",
+    },
+  },
+  {
     id: "help",
     command: "help",
     scopes: ["code", "chat"],

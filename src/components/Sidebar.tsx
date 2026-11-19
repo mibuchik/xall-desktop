@@ -5,6 +5,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Store,
   Terminal,
   Trash2,
 } from "lucide-react";
@@ -127,6 +128,16 @@ export function Sidebar({
         >
           <Terminal size={14} />
           {t.tabCode}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "store"}
+          className={`nav-tab ${activeTab === "store" ? "active" : ""}`}
+          onClick={() => onSelectTab("store")}
+        >
+          <Store size={14} />
+          {t.tabStore}
         </button>
       </div>
 

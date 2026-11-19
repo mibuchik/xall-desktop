@@ -11,6 +11,7 @@ import type {
   ShellTaskEvent,
   SideQuestionRecord,
   SkillEntry,
+  StoreMarketplaceManifest,
   StreamEvent,
   WorkspaceArtifactEntry,
   XaLLDesktopBridge,
@@ -115,6 +116,8 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     recentWorkspaces: ["~/projects/xall-desktop", "~/projects/xall-api", "~/projects/xall-ai"],
     theme: "warm-charcoal",
     language: "ru",
+    skillsRegistryRepo: "mibuchik/xall-skills",
+    skillsRegistryBranch: "main",
   };
 
   let projects: Project[] = [
@@ -291,6 +294,204 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
       content: "# Expressive Spring Motion\n\nUses `@starting-style`, `transition-behavior: allow-discrete`, `overlay`, and inline `linear()` springs.",
     },
   ];
+
+  let demoInstalledSkills: SkillEntry[] = [
+    {
+      id: "clean-code-engineer",
+      name: "clean-code-engineer",
+      description: "Стандарты чистого и надёжного production-кода с самопроверкой и защитой от ошибок.",
+      source: "global",
+      filePath: "~/.agents/skills/clean-code-engineer/SKILL.md",
+      installedVersion: "1.0.0",
+      installedRepo: "mibuchik/xall-skills",
+    },
+    {
+      id: "diagnosing-bugs",
+      name: "diagnosing-bugs",
+      description: "Систематическая диагностика сложных багов и регрессий производительности.",
+      source: "global",
+      filePath: "~/.agents/skills/diagnosing-bugs/SKILL.md",
+      installedVersion: "1.0.0",
+      installedRepo: "mibuchik/xall-skills",
+    },
+    {
+      id: "dispatching-parallel-agents",
+      name: "dispatching-parallel-agents",
+      description: "Распределение независимых подзадач по параллельным субагентам без конфликтов.",
+      source: "global",
+      filePath: "~/.agents/skills/dispatching-parallel-agents/SKILL.md",
+      installedVersion: "1.0.0",
+      installedRepo: "mibuchik/xall-skills",
+    },
+    {
+      id: "ui-ux-pro-max",
+      name: "ui-ux-pro-max",
+      description: "Дизайн-системы, типографика, палитры, доступность и микро-анимации интерфейсов.",
+      source: "global",
+      filePath: "~/.agents/skills/ui-ux-pro-max/SKILL.md",
+      installedVersion: "1.0.0",
+      installedRepo: "mibuchik/xall-skills",
+    },
+  ];
+
+  const demoStoreManifest: StoreMarketplaceManifest = {
+    schemaVersion: 1,
+    name: "XaLL Skills Marketplace",
+    repo: "mibuchik/xall-skills",
+    branch: "main",
+    updatedAt: new Date(now).toISOString(),
+    categories: [
+      { id: "engineering", name: { ru: "Инженерия и Архитектура", en: "Engineering & Architecture" }, description: { ru: "Чистый код, проектирование модулей, ревью, API и архитектурные решения", en: "Clean code, modules, review, and API design" }, icon: "layers" },
+      { id: "debugging-qa", name: { ru: "Отладка, Тесты и Качество", en: "Debugging, QA & Testing" }, description: { ru: "Поиск первопричин, TDD, профилирование, нагрузочное и E2E-тестирование", en: "Root-cause debugging, TDD, and profiling" }, icon: "bug" },
+      { id: "frontend-ui", name: { ru: "Frontend и UI/UX", en: "Frontend & UI/UX" }, description: { ru: "React 19, TypeScript, CSS, дизайн-системы, доступность и десктопные интерфейсы", en: "React 19, TypeScript, CSS, a11y, and desktop UI" }, icon: "palette" },
+      { id: "backend-db", name: { ru: "Backend, API и Базы данных", en: "Backend, APIs & Databases" }, description: { ru: "FastAPI, Bun/Node, PostgreSQL, SQLite, Redis, авторизация и real-time сервисы", en: "FastAPI, Bun/Node, PostgreSQL, SQLite, Redis" }, icon: "database" },
+      { id: "ai-agents", name: { ru: "AI, LLM и Агенты", en: "AI, LLMs & Agents" }, description: { ru: "Роутинг скиллов, субагенты, RAG, дообучение LoRA/GRPO, GGUF и MCP-серверы", en: "Skill routing, subagents, RAG, LoRA/GRPO, GGUF" }, icon: "cpu" },
+      { id: "devops-linux", name: { ru: "Linux, DevOps и Инфраструктура", en: "Linux, DevOps & Infra" }, description: { ru: "Linux-администрирование, Docker, systemd, CI/CD, Git worktree и мониторинг", en: "Linux, Docker, systemd, CI/CD, Git worktree" }, icon: "terminal" },
+      { id: "security", name: { ru: "Безопасность и Аудит", en: "Security & Auditing" }, description: { ru: "OWASP-аудит, секреты, CSP/песочницы, криптография и защита инфраструктуры", en: "OWASP, secrets hygiene, sandbox CSP, crypto" }, icon: "shield" },
+      { id: "data-systems", name: { ru: "Данные, Python и Системы", en: "Data, Python & Systems" }, description: { ru: "Python, Rust, Go, дата-пайплайны, бенчмарки, парсеры и оптимизация GPU VRAM", en: "Python, Rust, Go, Polars, benchmarks, VRAM" }, icon: "bar-chart" },
+      { id: "gamedev-media", name: { ru: "Геймдев, Minecraft и Медиа", en: "GameDev, Minecraft & Media" }, description: { ru: "Плагины Paper/Purpur, Blockbench 3D, WebGL/Three.js, Remotion и FFmpeg", en: "Paper plugins, Blockbench, Three.js, FFmpeg" }, icon: "gamepad" },
+      { id: "product-docs-bots", name: { ru: "Продукт, Документация и Боты", en: "Product, Docs & Bots" }, description: { ru: "Техдокументация, Telegram/Discord-боты, i18n, спецификации и редактура текстов", en: "Docs, Telegram/Discord bots, i18n, PRDs" }, icon: "book-open" },
+    ],
+    skills: [
+      {
+        id: "skill-router",
+        name: "skill-router",
+        description: "Главный рекомендованный диспетчер скиллов XaLL. При каждом запросе анализирует задачу, подключает подходящие скиллы по 10 темам и проводит планирование перед правками.",
+        category: "ai-agents",
+        tags: ["router", "recommended", "workflow", "planning"],
+        version: "1.0.0",
+        featured: true,
+        path: "skills/skill-router",
+        totalBytes: 6394,
+        files: [{ path: "SKILL.md", sha256: "demo", bytes: 6394 }],
+      },
+      {
+        id: "clean-code-engineer",
+        name: "clean-code-engineer",
+        description: "Стандарты написания чистого, надёжного и готового к продакшену кода с самопроверкой и защитой от ошибок.",
+        category: "engineering",
+        tags: ["clean-code", "architecture", "quality"],
+        version: "1.0.0",
+        path: "skills/clean-code-engineer",
+        totalBytes: 3920,
+        files: [{ path: "SKILL.md", sha256: "demo", bytes: 3920 }],
+      },
+      {
+        id: "api-design-rest-graphql",
+        name: "api-design-rest-graphql",
+        description: "Проектирование предсказуемых REST/OpenAPI и GraphQL контрактов: версионирование, идемпотентность, RFC 9457 ошибки и курсорная пагинация.",
+        category: "engineering",
+        tags: ["rest", "graphql", "openapi"],
+        version: "1.0.0",
+        path: "skills/api-design-rest-graphql",
+        totalBytes: 2450,
+        files: [{ path: "SKILL.md", sha256: "demo", bytes: 2450 }],
+      },
+      {
+        id: "diagnosing-bugs",
+        name: "diagnosing-bugs",
+        description: "Систематическая диагностика сложных багов и регрессий производительности с воспроизведением и проверкой первопричины.",
+        category: "debugging-qa",
+        tags: ["debugging", "root-cause", "profiling"],
+        version: "1.0.0",
+        path: "skills/diagnosing-bugs",
+        totalBytes: 18400,
+        files: [
+          { path: "SKILL.md", sha256: "demo", bytes: 11200 },
+          { path: "scripts/hitl-loop.template.sh", sha256: "demo", bytes: 4200 },
+          { path: "agents/openai.yaml", sha256: "demo", bytes: 3000 },
+        ],
+      },
+      {
+        id: "react-19-patterns",
+        name: "react-19-patterns",
+        description: "Современные паттерны React 19: чистый поток данных, устранение лишних useEffect, Actions/useTransition и стабильность рендеров.",
+        category: "frontend-ui",
+        tags: ["react19", "hooks", "state"],
+        version: "1.0.0",
+        path: "skills/react-19-patterns",
+        totalBytes: 2380,
+        files: [{ path: "SKILL.md", sha256: "demo", bytes: 2380 }],
+      },
+      {
+        id: "fastapi-production",
+        name: "fastapi-production",
+        description: "Продакшен-сервисы на FastAPI: Pydantic v2, lifespan-ресурсы, потоковый SSE, таймауты и корректная обработка CancelledError.",
+        category: "backend-db",
+        tags: ["fastapi", "python", "sse"],
+        version: "1.0.0",
+        path: "skills/fastapi-production",
+        totalBytes: 2510,
+        files: [{ path: "SKILL.md", sha256: "demo", bytes: 2510 }],
+      },
+      {
+        id: "rlvr-grpo-posttraining",
+        name: "rlvr-grpo-posttraining",
+        description: "Пост-обучение с проверяемыми наградами (RLVR, ReST-EM, Dr. GRPO, DAPO): верификаторы, фильтрация по золотым решениям и защита от reward hacking.",
+        category: "ai-agents",
+        tags: ["rlvr", "grpo", "dapo", "verifier"],
+        version: "1.0.0",
+        path: "skills/rlvr-grpo-posttraining",
+        totalBytes: 2680,
+        files: [{ path: "SKILL.md", sha256: "demo", bytes: 2680 }],
+      },
+      {
+        id: "docker-multi-stage",
+        name: "docker-multi-stage",
+        description: "Сборка компактных и безопасных Docker-образов: multi-stage builds, кэш слоёв BuildKit, non-root пользователь и минимальный runtime.",
+        category: "devops-linux",
+        tags: ["docker", "multi-stage", "containers"],
+        version: "1.0.0",
+        path: "skills/docker-multi-stage",
+        totalBytes: 2290,
+        files: [{ path: "SKILL.md", sha256: "demo", bytes: 2290 }],
+      },
+      {
+        id: "owasp-web-audit",
+        name: "owasp-web-audit",
+        description: "Структурированный аудит веб-приложений и API по OWASP Top 10 / ASVS: контроль доступа, SSRF, инъекции и небезопасные дефолты.",
+        category: "security",
+        tags: ["owasp", "security", "audit"],
+        version: "1.0.0",
+        path: "skills/owasp-web-audit",
+        totalBytes: 2540,
+        files: [{ path: "SKILL.md", sha256: "demo", bytes: 2540 }],
+      },
+      {
+        id: "gpu-vram-optimization",
+        name: "gpu-vram-optimization",
+        description: "Оптимизация GPU VRAM и пропускной способности: бюджет памяти, BF16, gradient checkpointing, 8-bit AdamW и защита от OOM.",
+        category: "data-systems",
+        tags: ["gpu", "vram", "cuda", "pytorch"],
+        version: "1.0.0",
+        path: "skills/gpu-vram-optimization",
+        totalBytes: 2640,
+        files: [{ path: "SKILL.md", sha256: "demo", bytes: 2640 }],
+      },
+      {
+        id: "minecraft-plugin-dev",
+        name: "minecraft-plugin-dev",
+        description: "Разработка плагинов Paper / Purpur / Leaf 1.21+ на Java 21: потокобезопасность, асинхронные задачи и защита от просадок TPS.",
+        category: "gamedev-media",
+        tags: ["minecraft", "paper", "java21"],
+        version: "1.0.0",
+        path: "skills/minecraft-plugin-dev",
+        totalBytes: 4120,
+        files: [{ path: "SKILL.md", sha256: "demo", bytes: 4120 }],
+      },
+      {
+        id: "telegram-bot-aiogram",
+        name: "telegram-bot-aiogram",
+        description: "Продакшен Telegram-боты на aiogram 3: модульные роутеры, FSM-состояния, безопасный HTML-формат и анти-флуд middleware.",
+        category: "product-docs-bots",
+        tags: ["telegram", "aiogram", "bots"],
+        version: "1.0.0",
+        path: "skills/telegram-bot-aiogram",
+        totalBytes: 2490,
+        files: [{ path: "SKILL.md", sha256: "demo", bytes: 2490 }],
+      },
+    ],
+  };
 
   const demoTree: CodeFileNode[] = [
     {
@@ -571,45 +772,45 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
       return true;
     },
     async listSkills(): Promise<SkillEntry[]> {
-      return [
-        {
-          id: "clean-code-engineer",
-          name: "clean-code-engineer",
-          description: "Стандарты чистого и надёжного production-кода с самопроверкой и защитой от ошибок.",
-          source: "global",
-          filePath: "~/.agents/skills/clean-code-engineer/SKILL.md",
-        },
-        {
-          id: "diagnosing-bugs",
-          name: "diagnosing-bugs",
-          description: "Систематическая диагностика сложных багов и регрессий производительности.",
-          source: "global",
-          filePath: "~/.agents/skills/diagnosing-bugs/SKILL.md",
-        },
-        {
-          id: "dispatching-parallel-agents",
-          name: "dispatching-parallel-agents",
-          description: "Распределение независимых подзадач по параллельным субагентам без конфликтов.",
-          source: "global",
-          filePath: "~/.agents/skills/dispatching-parallel-agents/SKILL.md",
-        },
-        {
-          id: "ui-ux-pro-max",
-          name: "ui-ux-pro-max",
-          description: "Дизайн-системы, типографика, палитры, доступность и микро-анимации интерфейсов.",
-          source: "global",
-          filePath: "~/.agents/skills/ui-ux-pro-max/SKILL.md",
-        },
-      ];
+      return [...demoInstalledSkills];
     },
     async readSkill(skillId: string) {
-      const list = await this.listSkills();
-      const found = list.find((s) => s.id === skillId);
+      const found = demoInstalledSkills.find((s) => s.id === skillId);
       if (!found) return null;
       return {
         skill: found,
         content: `# ${found.name}\n\n${found.description}\n\n## Правила работы\n- Проверяй первопричины напрямую в коде.\n- Запускай сборку и тесты перед завершением задачи.`,
       };
+    },
+    async fetchSkillStore() {
+      return demoStoreManifest;
+    },
+    async previewStoreSkill(skillPath: string) {
+      const found = demoStoreManifest.skills.find((s) => s.path === skillPath);
+      const title = found?.id || skillPath;
+      const desc = found?.description || "XaLL Skill package.";
+      return {
+        content: `# ${title}\n\n${desc}\n\n## Рабочий протокол\n1. Определи домен задачи и проверь локальный контекст в файлах.\n2. Составь пошаговый план до внесения правок.\n3. Подтверди результат сборкой и тестами.\n\n## Чеклист качества\n- Проверены краевые случаи и обработка ошибок.\n- Нет хардкод-путей и утечек секретов.`,
+      };
+    },
+    async installStoreSkill({ skill, scope }) {
+      demoInstalledSkills = [
+        {
+          id: skill.id,
+          name: skill.name,
+          description: skill.description,
+          source: scope,
+          filePath: `~/.agents/skills/${skill.id}/SKILL.md`,
+          installedVersion: skill.version,
+          installedRepo: demoStoreManifest.repo,
+        },
+        ...demoInstalledSkills.filter((s) => s.id !== skill.id),
+      ];
+      return { ok: true, installedDir: `~/.agents/skills/${skill.id}` };
+    },
+    async uninstallStoreSkill({ skillId }) {
+      demoInstalledSkills = demoInstalledSkills.filter((s) => s.id !== skillId);
+      return { ok: true };
     },
     async windowControl() {},
   };

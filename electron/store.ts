@@ -52,6 +52,8 @@ export function defaultSettings(): AppSettings {
     recentWorkspaces: [],
     theme: "warm-charcoal",
     language: "ru",
+    skillsRegistryRepo: "mibuchik/xall-skills",
+    skillsRegistryBranch: "main",
   };
 }
 

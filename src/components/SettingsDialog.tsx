@@ -58,6 +58,9 @@ export function SettingsDialog({
   const [keyPath, setKeyPath] = useState(settings.keyPath);
   const [defaultModel, setDefaultModel] = useState(settings.defaultModel);
   const [defaultEffort, setDefaultEffort] = useState<EffortLevel>(settings.defaultEffort);
+  const [skillsRegistryRepo, setSkillsRegistryRepo] = useState(
+    settings.skillsRegistryRepo || "mibuchik/xall-skills",
+  );
 
   const [srvName, setSrvName] = useState("");
   const [srvCommand, setSrvCommand] = useState("");
@@ -76,6 +79,7 @@ export function SettingsDialog({
     setKeyPath(settings.keyPath);
     setDefaultModel(settings.defaultModel);
     setDefaultEffort(settings.defaultEffort);
+    setSkillsRegistryRepo(settings.skillsRegistryRepo || "mibuchik/xall-skills");
   }, [settings]);
 
   useEffect(() => {
@@ -129,7 +133,13 @@ export function SettingsDialog({
   }, [onClose]);
 
   const handleSaveApi = async () => {
-    await onSaveSettings({ apiUrl: apiUrl.trim(), keyPath: keyPath.trim(), defaultModel, defaultEffort });
+    await onSaveSettings({
+      apiUrl: apiUrl.trim(),
+      keyPath: keyPath.trim(),
+      defaultModel,
+      defaultEffort,
+      skillsRegistryRepo: skillsRegistryRepo.trim() || "mibuchik/xall-skills",
+    });
     dialogRef.current?.close("saved");
   };
 
@@ -309,6 +319,20 @@ export function SettingsDialog({
                 style={{ fontFamily: "var(--font-mono)", fontSize: 12.5 }}
                 value={keyPath}
                 onChange={(e) => setKeyPath(e.target.value)}
+              />
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="cfg-skills-repo">
+                {t.storeRegistryRepoLabel}
+              </label>
+              <input
+                id="cfg-skills-repo"
+                className="field-input"
+                style={{ fontFamily: "var(--font-mono)", fontSize: 12.5 }}
+                value={skillsRegistryRepo}
+                onChange={(e) => setSkillsRegistryRepo(e.target.value)}
+                placeholder="mibuchik/xall-skills"
               />
             </div>
 
