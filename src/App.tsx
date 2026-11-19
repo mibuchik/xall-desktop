@@ -1,0 +1,522 @@
+import { Minus, Square, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArtifactPane } from "./components/ArtifactPane";
+import { ChatView } from "./components/ChatView";
+import { CodeWorkspace } from "./components/CodeWorkspace";
+import { Composer } from "./components/Composer";
+import { ProjectsView } from "./components/ProjectsView";
+import { QuickEntry } from "./components/QuickEntry";
+import { SettingsDialog } from "./components/SettingsDialog";
+import { Sidebar } from "./components/Sidebar";
+import { extractThreadArtifacts } from "./lib/artifacts";
+import { createBrowserDemoBridge } from "./lib/demoBridge";
+import type {
+  ApiHealth,
+  AppSettings,
+  ArtifactItem,
+  Attachment,
+  ChatThread,
+  EffortLevel,
+  McpServerConfig,
+  McpServerStatus,
+  NavTab,
+  Project,
+  XaLLDesktopBridge,
+} from "./lib/types";
+
+export function App() {
+  const bridge = useMemo<XaLLDesktopBridge>(() => window.xallDesktop ?? createBrowserDemoBridge(), []);
+
+  const [ready, setReady] = useState(false);
+  const [isQuickMode, setIsQuickMode] = useState(false);
+  const [activeTab, setActiveTab] = useState<NavTab>("chat");
+  const [threads, setThreads] = useState<ChatThread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [settings, setSettings] = useState<AppSettings>({
+    apiUrl: "http://127.0.0.1:8787",
+    keyPath: "",
+    defaultModel: "xallmi-lem",
+    defaultEffort: "high",
+    megaThink: false,
+    workspaceDir: "",
+  });
+
+  const [health, setHealth] = useState<ApiHealth | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mcpConfigPath, setMcpConfigPath] = useState("~/.config/xall-desktop/mcp.json");
+  const [mcpServers, setMcpServers] = useState<McpServerStatus[]>([]);
+
+  const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
+  const [artifactDismissed, setArtifactDismissed] = useState(false);
+
+  const streamMetaRef = useRef<{ streamId: string; threadId: string; assistantMsgId: string } | null>(null);
+
+  const refreshHealth = useCallback(async () => {
+    const h = await bridge.getApiHealth();
+    setHealth(h);
+  }, [bridge]);
+
+  const refreshMcp = useCallback(async () => {
+    const res = await bridge.listMcpServers();
+    setMcpConfigPath(res.configPath);
+    setMcpServers(res.servers);
+  }, [bridge]);
+
+  useEffect(() => {
+    let mounted = true;
+    void (async () => {
+      const init = await bridge.getInitialState();
+      if (!mounted) return;
+      setThreads(init.threads);
+      setProjects(init.projects);
+      setSettings(init.settings);
+      setIsQuickMode(init.isQuickMode);
+      setActiveThreadId(init.threads[0]?.id ?? null);
+
+      const urlParams = new URLSearchParams(window.location.search);
+      const qTab = urlParams.get("tab");
+      if (qTab === "projects" || qTab === "code" || qTab === "chat") {
+        setActiveTab(qTab);
+      }
+      if (urlParams.get("dialog") === "settings") {
+        setSettingsOpen(true);
+      }
+      setReady(true);
+
+      if (!init.isQuickMode) {
+        void refreshHealth();
+        void refreshMcp();
+      }
+    })();
+
+    return () => {
+      mounted = false;
+    };
+  }, [bridge, refreshHealth, refreshMcp]);
+
+  // Periodic health poll every 20s while running
+  useEffect(() => {
+    if (isQuickMode) return;
+    const id = setInterval(() => void refreshHealth(), 20_000);
+    return () => clearInterval(id);
+  }, [isQuickMode, refreshHealth]);
+
+  // Listen to SSE stream events from Electron main process
+  useEffect(() => {
+    return bridge.onStreamEvent((ev) => {
+      const meta = streamMetaRef.current;
+      if (!meta || meta.streamId !== ev.streamId) return;
+
+      if (ev.type === "thinking_delta" && ev.delta) {
+        setThreads((prev) =>
+          prev.map((t) => {
+            if (t.id !== meta.threadId) return t;
+            return {
+              ...t,
+              messages: t.messages.map((m) =>
+                m.id === meta.assistantMsgId ? { ...m, thinking: (m.thinking || "") + ev.delta } : m,
+              ),
+            };
+          }),
+        );
+      } else if (ev.type === "text_delta" && ev.delta) {
+        setThreads((prev) =>
+          prev.map((t) => {
+            if (t.id !== meta.threadId) return t;
+            return {
+              ...t,
+              messages: t.messages.map((m) =>
+                m.id === meta.assistantMsgId ? { ...m, content: m.content + ev.delta } : m,
+              ),
+            };
+          }),
+        );
+      } else if (ev.type === "routed" && ev.routedModel) {
+        setThreads((prev) =>
+          prev.map((t) => {
+            if (t.id !== meta.threadId) return t;
+            return {
+              ...t,
+              messages: t.messages.map((m) =>
+                m.id === meta.assistantMsgId ? { ...m, model: ev.routedModel } : m,
+              ),
+            };
+          }),
+        );
+      } else if ((ev.type === "tool_start" || ev.type === "tool_result") && ev.toolCall) {
+        const tc = ev.toolCall;
+        setThreads((prev) =>
+          prev.map((t) => {
+            if (t.id !== meta.threadId) return t;
+            return {
+              ...t,
+              messages: t.messages.map((m) => {
+                if (m.id !== meta.assistantMsgId) return m;
+                const existing = m.toolCalls || [];
+                const found = existing.some((item) => item.id === tc.id);
+                const nextCalls = found
+                  ? existing.map((item) => (item.id === tc.id ? tc : item))
+                  : [...existing, tc];
+                return { ...m, toolCalls: nextCalls };
+              }),
+            };
+          }),
+        );
+      } else if (ev.type === "error") {
+        setThreads((prev) =>
+          prev.map((t) => {
+            if (t.id !== meta.threadId) return t;
+            return {
+              ...t,
+              messages: t.messages.map((m) =>
+                m.id === meta.assistantMsgId
+                  ? { ...m, content: m.content || `Error: ${ev.error || "Unknown API error"}` }
+                  : m,
+              ),
+            };
+          }),
+        );
+        streamMetaRef.current = null;
+        setActiveStreamId(null);
+      } else if (ev.type === "done") {
+        streamMetaRef.current = null;
+        setActiveStreamId(null);
+      }
+    });
+  }, [bridge]);
+
+  const sendToThread = useCallback(
+    async (
+      threadId: string,
+      content: string,
+      attachments: Attachment[],
+      opts?: { model?: string; effort?: EffortLevel; megaThink?: boolean },
+    ) => {
+      const res = await bridge.sendMessage({
+        threadId,
+        content,
+        attachments,
+        model: opts?.model,
+        effort: opts?.effort,
+        megaThink: opts?.megaThink,
+      });
+
+      streamMetaRef.current = {
+        streamId: res.streamId,
+        threadId,
+        assistantMsgId: res.assistantMessage.id,
+      };
+      setActiveStreamId(res.streamId);
+      setArtifactDismissed(false);
+
+      setThreads((prev) =>
+        prev.map((t) => {
+          if (t.id !== threadId) return t;
+          const nextTitle =
+            t.title === "New chat" && content.trim()
+              ? content.trim().replace(/\s+/g, " ").slice(0, 56)
+              : t.title;
+          return {
+            ...t,
+            title: nextTitle,
+            model: opts?.model || t.model,
+            effort: opts?.effort || t.effort,
+            megaThink: opts?.megaThink ?? t.megaThink,
+            messages: [...t.messages, res.userMessage, res.assistantMessage],
+            updatedAt: Date.now(),
+          };
+        }),
+      );
+    },
+    [bridge],
+  );
+
+  // Listen to Quick Entry promotions into Main window
+  useEffect(() => {
+    if (isQuickMode) return;
+    return bridge.onQuickPromote((payload) => {
+      void (async () => {
+        const created = await bridge.createThread({
+          model: payload.model,
+          effort: payload.effort,
+        });
+        setThreads((prev) => [created, ...prev]);
+        setActiveThreadId(created.id);
+        setActiveTab("chat");
+        await sendToThread(created.id, payload.prompt, [], {
+          model: payload.model,
+          effort: payload.effort,
+        });
+      })();
+    });
+  }, [bridge, isQuickMode, sendToThread]);
+
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === activeThreadId) || threads[0] || null,
+    [threads, activeThreadId],
+  );
+
+  const activeProject = useMemo(
+    () => (activeThread?.projectId ? projects.find((p) => p.id === activeThread.projectId) : undefined),
+    [activeThread, projects],
+  );
+
+  const threadArtifacts = useMemo<ArtifactItem[]>(() => {
+    if (!activeThread) return [];
+    return extractThreadArtifacts(activeThread.messages).allArtifacts;
+  }, [activeThread]);
+
+  const activeArtifact = useMemo<ArtifactItem | null>(() => {
+    if (artifactDismissed || threadArtifacts.length === 0) return null;
+    if (selectedArtifactId) {
+      const found = threadArtifacts.find((a) => a.id === selectedArtifactId);
+      if (found) return found;
+    }
+    return threadArtifacts[threadArtifacts.length - 1];
+  }, [artifactDismissed, threadArtifacts, selectedArtifactId]);
+
+  const artifactVersions = useMemo<ArtifactItem[]>(() => {
+    if (!activeArtifact) return [];
+    return threadArtifacts.filter((a) => a.identifier === activeArtifact.identifier);
+  }, [activeArtifact, threadArtifacts]);
+
+  const handleNewChat = async (projectId: string | null = null) => {
+    const created = await bridge.createThread({ projectId });
+    setThreads((prev) => [created, ...prev]);
+    setActiveThreadId(created.id);
+    setSelectedArtifactId(null);
+    setArtifactDismissed(false);
+    setActiveTab("chat");
+  };
+
+  const handleDeleteThread = async (threadId: string) => {
+    await bridge.deleteThread(threadId);
+    setThreads((prev) => {
+      const next = prev.filter((t) => t.id !== threadId);
+      if (activeThreadId === threadId) {
+        setActiveThreadId(next[0]?.id ?? null);
+      }
+      return next;
+    });
+  };
+
+  const handleUpdateActiveThread = async (
+    patch: Partial<Pick<ChatThread, "model" | "effort" | "megaThink" | "projectId">>,
+  ) => {
+    if (!activeThread) return;
+    const updated = await bridge.updateThread(activeThread.id, patch);
+    if (updated) {
+      setThreads((prev) => prev.map((t) => (t.id === updated.id ? { ...t, ...patch } : t)));
+    }
+  };
+
+  const handleSend = async (content: string, attachments: Attachment[]) => {
+    let target = activeThread;
+    if (!target) {
+      target = await bridge.createThread();
+      setThreads((prev) => [target!, ...prev]);
+      setActiveThreadId(target.id);
+    }
+    await sendToThread(target.id, content, attachments, {
+      model: target.model,
+      effort: target.effort,
+      megaThink: target.megaThink,
+    });
+  };
+
+  if (!ready) {
+    return null;
+  }
+
+  if (isQuickMode) {
+    return (
+      <QuickEntry
+        defaultModel={settings.defaultModel}
+        defaultEffort={settings.defaultEffort}
+        onPromote={(payload) => void bridge.promoteQuickPrompt(payload)}
+        onClose={() => void bridge.closeQuickWindow()}
+      />
+    );
+  }
+
+  const connectedMcpCount = mcpServers.filter((s) => s.connected).length;
+
+  return (
+    <div className="app-shell">
+      <header className="titlebar">
+        <div className="titlebar-left">
+          <div className="titlebar-brand">
+            <img src="./brand/xall-logo-mark-transparent.svg" alt="XaLL AI" />
+            <span>XaLL Desktop</span>
+          </div>
+          <span className="titlebar-badge">Local Wayland</span>
+        </div>
+
+        <div className="titlebar-right">
+          <div className="titlebar-actions">
+            <button
+              type="button"
+              className="win-btn"
+              onClick={() => void bridge.windowControl("minimize")}
+              aria-label="Minimize window"
+            >
+              <Minus size={14} />
+            </button>
+            <button
+              type="button"
+              className="win-btn"
+              onClick={() => void bridge.windowControl("maximize")}
+              aria-label="Maximize window"
+            >
+              <Square size={12} />
+            </button>
+            <button
+              type="button"
+              className="win-btn close"
+              onClick={() => void bridge.windowControl("close")}
+              aria-label="Close window"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="workspace-body">
+        <Sidebar
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          threads={threads}
+          activeThreadId={activeThread?.id ?? null}
+          projects={projects}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onNewChat={() => void handleNewChat(null)}
+          onSelectThread={(id) => {
+            setActiveThreadId(id);
+            setSelectedArtifactId(null);
+            setArtifactDismissed(false);
+          }}
+          onDeleteThread={(id) => void handleDeleteThread(id)}
+          health={health}
+          onRefreshHealth={() => void refreshHealth()}
+          onOpenSettings={() => setSettingsOpen(true)}
+          mcpCount={connectedMcpCount}
+        />
+
+        <main className="main-stage">
+          {activeTab === "chat" && activeThread ? (
+            <>
+              <section className="chat-column" aria-label="Conversation">
+                <ChatView
+                  thread={activeThread}
+                  project={activeProject}
+                  isStreaming={Boolean(activeStreamId)}
+                  activeArtifactId={activeArtifact?.id ?? null}
+                  onSelectArtifact={(art) => {
+                    setSelectedArtifactId(art.id);
+                    setArtifactDismissed(false);
+                  }}
+                  onQuickStarter={(prompt) => void handleSend(prompt, [])}
+                />
+                <Composer
+                  model={activeThread.model}
+                  effort={activeThread.effort}
+                  megaThink={activeThread.megaThink}
+                  projectId={activeThread.projectId}
+                  projects={projects}
+                  isStreaming={Boolean(activeStreamId)}
+                  onModelChange={(model) => void handleUpdateActiveThread({ model })}
+                  onEffortChange={(effort) => void handleUpdateActiveThread({ effort })}
+                  onMegaThinkChange={(megaThink) => void handleUpdateActiveThread({ megaThink })}
+                  onProjectChange={(projectId) => void handleUpdateActiveThread({ projectId })}
+                  onSend={(c, a) => void handleSend(c, a)}
+                  onStop={() => {
+                    if (activeStreamId) void bridge.stopStream(activeStreamId);
+                  }}
+                />
+              </section>
+
+              {activeArtifact ? (
+                <ArtifactPane
+                  artifact={activeArtifact}
+                  versions={artifactVersions}
+                  onSelectVersion={(id) => setSelectedArtifactId(id)}
+                  onSaveFile={(name, content) => void bridge.saveArtifactFile(name, content)}
+                  onClose={() => setArtifactDismissed(true)}
+                />
+              ) : null}
+            </>
+          ) : null}
+
+          {activeTab === "projects" ? (
+            <ProjectsView
+              projects={projects}
+              onCreateProject={async (input) => {
+                const created = await bridge.createProject(input);
+                setProjects((prev) => [created, ...prev]);
+                return created;
+              }}
+              onUpdateProject={async (id, patch) => {
+                const updated = await bridge.updateProject(id, patch);
+                if (updated) {
+                  setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
+                }
+              }}
+              onDeleteProject={async (id) => {
+                await bridge.deleteProject(id);
+                setProjects((prev) => prev.filter((p) => p.id !== id));
+                setThreads((prev) => prev.map((t) => (t.projectId === id ? { ...t, projectId: null } : t)));
+              }}
+              onPickFiles={async (id) => {
+                const updated = await bridge.pickProjectFiles(id);
+                if (updated) {
+                  setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
+                }
+              }}
+              onRemoveFile={async (id, fileId) => {
+                const updated = await bridge.removeProjectFile(id, fileId);
+                if (updated) {
+                  setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
+                }
+              }}
+              onStartChatInProject={(projectId) => void handleNewChat(projectId)}
+            />
+          ) : null}
+
+          {activeTab === "code" ? (
+            <CodeWorkspace bridge={bridge} initialDir={settings.workspaceDir} />
+          ) : null}
+        </main>
+      </div>
+
+      <SettingsDialog
+        open={settingsOpen}
+        settings={settings}
+        mcpConfigPath={mcpConfigPath}
+        mcpServers={mcpServers}
+        onClose={() => setSettingsOpen(false)}
+        onSaveSettings={async (patch) => {
+          const next = await bridge.saveSettings(patch);
+          setSettings(next);
+          void refreshHealth();
+        }}
+        onSaveMcpServer={async (name: string, cfg: McpServerConfig) => {
+          const next = await bridge.saveMcpServer(name, cfg);
+          setMcpServers(next);
+        }}
+        onRemoveMcpServer={async (name: string) => {
+          const next = await bridge.removeMcpServer(name);
+          setMcpServers(next);
+        }}
+        onReloadMcp={async () => {
+          const next = await bridge.reloadMcpServers();
+          setMcpServers(next);
+        }}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,403 @@
+import type {
+  ApiHealth,
+  AppSettings,
+  ChatMessage,
+  ChatThread,
+  CodeFileNode,
+  CodeGitState,
+  CodeRunEvent,
+  McpServerStatus,
+  Project,
+  StreamEvent,
+  XaLLDesktopBridge,
+} from "./types";
+
+const DEMO_HTML_ARTIFACT = `<!doctype html>
+<html lang="en">
+<head>
+<style>
+  body { font-family: "IBM Plex Sans", system-ui, sans-serif; background: #090d16; color: #f8fafc; margin: 0; padding: 28px; }
+  .card { background: #0e1422; border: 1px solid #1b2436; border-radius: 14px; padding: 24px; max-width: 540px; margin: 0 auto; }
+  .eyebrow { color: #68d0dd; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; font-weight: 600; }
+  h1 { margin: 8px 0 4px; font-size: 20px; font-weight: 600; }
+  p { margin: 0 0 20px; color: #94a3b8; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 18px; }
+  .metric { background: #111827; border: 1px solid #1e293b; border-radius: 10px; padding: 14px; }
+  .label { font-size: 11px; color: #94a3b8; }
+  .val { font-size: 22px; font-weight: 600; color: #f8fafc; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .val.cyan { color: #68d0dd; }
+  .bar-wrap { height: 8px; background: #162033; border-radius: 99px; overflow: hidden; margin-top: 10px; }
+  .bar { height: 100%; width: 78%; background: linear-gradient(90deg, #56b6c2, #68d0dd); transition: width .25s ease; }
+  button { background: #68d0dd; color: #090d16; border: 0; border-radius: 8px; padding: 8px 14px; font-weight: 600; font-size: 12px; cursor: pointer; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="eyebrow">XaLL Local Telemetry</div>
+    <h1>Single-GPU Inference Queue</h1>
+    <p>Sandboxed interactive HTML artifact running with zero parent DOM access.</p>
+    <div class="grid">
+      <div class="metric"><div class="label">Active Model</div><div class="val cyan" style="font-size:15px">LeM v2</div></div>
+      <div class="metric"><div class="label">Throughput</div><div class="val" id="tps">64.2 t/s</div></div>
+      <div class="metric"><div class="label">Context</div><div class="val">64K</div></div>
+    </div>
+    <div class="bar-wrap"><div class="bar" id="bar"></div></div>
+    <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:center">
+      <span style="font-size:12px;color:#94a3b8">TurboQuant KV · Q5_K_M</span>
+      <button id="pulse">Simulate Burst</button>
+    </div>
+  </div>
+  <script>
+    const btn = document.getElementById("pulse");
+    const tps = document.getElementById("tps");
+    const bar = document.getElementById("bar");
+    let step = 0;
+    const states = [
+      ["64.2 t/s", "78%"],
+      ["71.8 t/s", "91%"],
+      ["58.4 t/s", "68%"]
+    ];
+    btn.addEventListener("click", () => {
+      step = (step + 1) % states.length;
+      tps.textContent = states[step][0];
+      bar.style.width = states[step][1];
+    });
+  </script>
+</body>
+</html>`;
+
+export function createBrowserDemoBridge(): XaLLDesktopBridge {
+  const now = Date.now();
+  let settings: AppSettings = {
+    apiUrl: "http://127.0.0.1:8787",
+    keyPath: "~/.config/xall-api/personal.key",
+    defaultModel: "xallmi-lem",
+    defaultEffort: "high",
+    megaThink: false,
+    workspaceDir: "~/projects/xall-desktop",
+  };
+
+  let projects: Project[] = [
+    {
+      id: "prj_demo_1",
+      name: "XaLL Runtime Architecture",
+      description: "System prompt & design notes for local inference gateway and desktop client.",
+      systemPrompt:
+        "Act as a principal systems engineer. Keep outputs concise, verify edge cases, and emit interactive previews using <xall-artifact> when helpful.",
+      files: [
+        {
+          id: "pf_1",
+          name: "gateway-spec.md",
+          content: "# XaLL API Gateway\nExposes /v1/messages, /v1/chat/completions, and /v1/responses on 127.0.0.1:8787.",
+          size: 108,
+          addedAt: now - 3600_000,
+        },
+        {
+          id: "pf_2",
+          name: "effort-tiers.json",
+          content: '{"levels":["ultra_low","low","advanced","high","mega","ultra","over_ultra"]}',
+          size: 78,
+          addedAt: now - 1800_000,
+        },
+      ],
+      createdAt: now - 7200_000,
+      updatedAt: now - 1800_000,
+    },
+  ];
+
+  let threads: ChatThread[] = [
+    {
+      id: "thr_demo_1",
+      title: "Build interactive GPU telemetry card",
+      projectId: "prj_demo_1",
+      model: "xallmi-lem",
+      effort: "high",
+      megaThink: false,
+      createdAt: now - 600_000,
+      updatedAt: now - 60_000,
+      messages: [
+        {
+          id: "msg_u1",
+          role: "user",
+          content: "Check local gateway status via MCP and render a live telemetry preview card as an interactive artifact.",
+          createdAt: now - 300_000,
+        },
+        {
+          id: "msg_a1",
+          role: "assistant",
+          model: "xallmi-lem",
+          effort: "high",
+          thinking:
+            "1. Query local gateway status via the registered stdio MCP tool.\n2. Confirm single-GPU queue lease and 64K TurboQuant context.\n3. Emit a self-contained HTML artifact using the official XaLL dark slate palette (#090d16 / #68d0dd) so it renders cleanly inside the isolated sandbox iframe.",
+          thinkingMs: 1420,
+          toolCalls: [
+            {
+              id: "toolu_demo_1",
+              serverName: "xall-local",
+              toolName: "gateway_status",
+              input: { endpoint: "http://127.0.0.1:8787/v1/status" },
+              output: '{"gateway":"ok","upstream":"xall-turbo","active_model":"xallmi-lem","ctx":65536}',
+              status: "done",
+            },
+          ],
+          content:
+            "Verified the local **XaLL API** gateway on `127.0.0.1:8787` — `xallmi-lem` is healthy with a 64K TurboQuant context window.\n\nI built an isolated interactive preview card in the Artifacts pane on the right. Click **Simulate Burst** inside the sandbox to test state updates.\n\n" +
+            `<xall-artifact identifier="gpu-telemetry" type="html" title="Single-GPU Queue Telemetry">${DEMO_HTML_ARTIFACT}</xall-artifact>`,
+          createdAt: now - 290_000,
+        },
+      ],
+    },
+    {
+      id: "thr_demo_2",
+      title: "Refactor Anthropic SSE parser edge cases",
+      projectId: null,
+      model: "xallbi-ion",
+      effort: "mega",
+      megaThink: true,
+      createdAt: now - 86_400_000,
+      updatedAt: now - 86_400_000,
+      messages: [],
+    },
+  ];
+
+  let mcpServers: McpServerStatus[] = [
+    {
+      name: "filesystem",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "~/projects"],
+      disabled: false,
+      connected: true,
+      tools: [
+        {
+          serverName: "filesystem",
+          name: "read_file",
+          fullName: "mcp__filesystem__read_file",
+          description: "Read a UTF-8 file from an allowed local workspace directory.",
+          inputSchema: { type: "object", properties: { path: { type: "string" } } },
+        },
+        {
+          serverName: "filesystem",
+          name: "search_files",
+          fullName: "mcp__filesystem__search_files",
+          description: "Search filenames matching a glob pattern.",
+          inputSchema: { type: "object", properties: { pattern: { type: "string" } } },
+        },
+      ],
+    },
+  ];
+
+  const streamListeners = new Set<(ev: StreamEvent) => void>();
+  const codeListeners = new Set<(ev: CodeRunEvent) => void>();
+
+  const demoTree: CodeFileNode[] = [
+    {
+      name: "electron",
+      path: "/demo/electron",
+      relPath: "electron",
+      isDir: true,
+      children: [
+        { name: "main.ts", path: "/demo/electron/main.ts", relPath: "electron/main.ts", isDir: false },
+        { name: "apiClient.ts", path: "/demo/electron/apiClient.ts", relPath: "electron/apiClient.ts", isDir: false },
+        { name: "mcpHost.ts", path: "/demo/electron/mcpHost.ts", relPath: "electron/mcpHost.ts", isDir: false },
+      ],
+    },
+    {
+      name: "src",
+      path: "/demo/src",
+      relPath: "src",
+      isDir: true,
+      children: [
+        { name: "App.tsx", path: "/demo/src/App.tsx", relPath: "src/App.tsx", isDir: false },
+        { name: "ArtifactPane.tsx", path: "/demo/src/ArtifactPane.tsx", relPath: "src/ArtifactPane.tsx", isDir: false },
+      ],
+    },
+    { name: "package.json", path: "/demo/package.json", relPath: "package.json", isDir: false },
+  ];
+
+  const demoGit: CodeGitState = {
+    isGitRepo: true,
+    branch: "main",
+    statusLines: ["M  electron/apiClient.ts", "A  src/components/ArtifactPane.tsx"],
+    diff: `diff --git a/electron/apiClient.ts b/electron/apiClient.ts
+@@ -174,6 +174,8 @@
+   const body = {
+     model,
+     effort,
++    mega_think: megaThink,
++    stream: true,
+     messages: anthMessages,
+   };`,
+  };
+
+  return {
+    async getInitialState() {
+      const params = new URLSearchParams(window.location.search);
+      return {
+        threads,
+        projects,
+        settings,
+        isQuickMode: params.get("mode") === "quick",
+      };
+    },
+    async getApiHealth(): Promise<ApiHealth> {
+      return {
+        gatewayReachable: true,
+        upstreamReachable: true,
+        models: ["xallmi-lem", "xallbi-ion", "xall-auto"],
+        hasKey: true,
+      };
+    },
+    async saveSettings(patch) {
+      settings = { ...settings, ...patch };
+      return settings;
+    },
+    async createThread(opts) {
+      const t: ChatThread = {
+        id: `thr_${Date.now()}`,
+        title: opts?.title || "New chat",
+        projectId: opts?.projectId ?? null,
+        model: opts?.model || settings.defaultModel,
+        effort: opts?.effort || settings.defaultEffort,
+        megaThink: settings.megaThink,
+        messages: [],
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      threads = [t, ...threads];
+      return t;
+    },
+    async updateThread(id, patch) {
+      const t = threads.find((item) => item.id === id);
+      if (!t) return null;
+      Object.assign(t, patch, { updatedAt: Date.now() });
+      return { ...t };
+    },
+    async deleteThread(id) {
+      threads = threads.filter((t) => t.id !== id);
+      return true;
+    },
+    async createProject(input) {
+      const p: Project = {
+        id: `prj_${Date.now()}`,
+        ...input,
+        files: [],
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      projects = [p, ...projects];
+      return p;
+    },
+    async updateProject(id, patch) {
+      const p = projects.find((item) => item.id === id);
+      if (!p) return null;
+      Object.assign(p, patch, { updatedAt: Date.now() });
+      return { ...p };
+    },
+    async deleteProject(id) {
+      projects = projects.filter((p) => p.id !== id);
+      return true;
+    },
+    async pickProjectFiles(projectId) {
+      return projects.find((p) => p.id === projectId) || null;
+    },
+    async removeProjectFile(projectId, fileId) {
+      const p = projects.find((item) => item.id === projectId);
+      if (!p) return null;
+      p.files = p.files.filter((f) => f.id !== fileId);
+      return { ...p };
+    },
+    async sendMessage(params) {
+      const streamId = `str_${Date.now()}`;
+      const userMessage: ChatMessage = {
+        id: `msg_u_${Date.now()}`,
+        role: "user",
+        content: params.content,
+        attachments: params.attachments,
+        createdAt: Date.now(),
+      };
+      const assistantMessage: ChatMessage = {
+        id: `msg_a_${Date.now()}`,
+        role: "assistant",
+        content: "",
+        thinking: "",
+        model: params.model || settings.defaultModel,
+        effort: params.effort || settings.defaultEffort,
+        createdAt: Date.now(),
+      };
+      setTimeout(() => {
+        for (const cb of streamListeners) {
+          cb({ streamId, threadId: params.threadId, type: "thinking_delta", delta: "Analyzing prompt in preview mode..." });
+          cb({
+            streamId,
+            threadId: params.threadId,
+            type: "text_delta",
+            delta: "Browser preview mode active. Launch `xall-desktop` via Electron to stream live tokens from `XaLL API`.",
+          });
+          cb({ streamId, threadId: params.threadId, type: "done" });
+        }
+      }, 120);
+      return { streamId, userMessage, assistantMessage };
+    },
+    async stopStream() {},
+    onStreamEvent(cb) {
+      streamListeners.add(cb);
+      return () => streamListeners.delete(cb);
+    },
+    onQuickPromote() {
+      return () => {};
+    },
+    async promoteQuickPrompt() {},
+    async closeQuickWindow() {},
+    async saveArtifactFile() {
+      return null;
+    },
+    async listMcpServers() {
+      return { configPath: "~/.config/xall-desktop/mcp.json", servers: mcpServers };
+    },
+    async saveMcpServer(name, cfg) {
+      mcpServers = [
+        ...mcpServers.filter((s) => s.name !== name),
+        { name, command: cfg.command, args: cfg.args || [], disabled: Boolean(cfg.disabled), connected: !cfg.disabled, tools: [] },
+      ];
+      return mcpServers;
+    },
+    async removeMcpServer(name) {
+      mcpServers = mcpServers.filter((s) => s.name !== name);
+      return mcpServers;
+    },
+    async reloadMcpServers() {
+      return mcpServers;
+    },
+    async pickWorkspaceDir() {
+      return settings.workspaceDir;
+    },
+    async getWorkspaceTree() {
+      return demoTree;
+    },
+    async readWorkspaceFile(fp) {
+      return {
+        content: `// Preview of ${fp}\nexport const XALL_GATEWAY = "http://127.0.0.1:8787";\n`,
+        truncated: false,
+      };
+    },
+    async getWorkspaceGit() {
+      return demoGit;
+    },
+    async runCodeAgent({ prompt }) {
+      const runId = `run_${Date.now()}`;
+      setTimeout(() => {
+        for (const cb of codeListeners) {
+          cb({ runId, type: "stdout", chunk: `[xall-code] Running task: ${prompt}\n` });
+          cb({ runId, type: "exit", exitCode: 0 });
+        }
+      }, 150);
+      return { runId };
+    },
+    async stopCodeAgent() {},
+    onCodeRunEvent(cb) {
+      codeListeners.add(cb);
+      return () => codeListeners.delete(cb);
+    },
+    async windowControl() {},
+  };
+}

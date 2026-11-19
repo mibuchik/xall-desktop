@@ -1,0 +1,226 @@
+export type EffortLevel =
+  | "ultra_low"
+  | "low"
+  | "advanced"
+  | "high"
+  | "mega"
+  | "ultra"
+  | "over_ultra";
+
+export type NavTab = "chat" | "projects" | "code";
+
+export interface Attachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  textContent?: string;
+  dataUrl?: string;
+}
+
+export interface ToolCallRecord {
+  id: string;
+  serverName: string;
+  toolName: string;
+  input: Record<string, unknown>;
+  output?: string;
+  isError?: boolean;
+  status: "running" | "done" | "error";
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  thinking?: string;
+  thinkingMs?: number;
+  attachments?: Attachment[];
+  toolCalls?: ToolCallRecord[];
+  model?: string;
+  effort?: EffortLevel;
+  createdAt: number;
+}
+
+export interface ChatThread {
+  id: string;
+  title: string;
+  projectId: string | null;
+  model: string;
+  effort: EffortLevel;
+  megaThink: boolean;
+  messages: ChatMessage[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ProjectFile {
+  id: string;
+  name: string;
+  path?: string;
+  content: string;
+  size: number;
+  addedAt: number;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  systemPrompt: string;
+  files: ProjectFile[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ArtifactItem {
+  id: string;
+  identifier: string;
+  title: string;
+  kind: "html" | "svg" | "mermaid" | "markdown" | "code";
+  language: string;
+  content: string;
+  version: number;
+  messageId: string;
+}
+
+export interface McpServerConfig {
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+  disabled?: boolean;
+}
+
+export interface McpToolDef {
+  serverName: string;
+  name: string;
+  fullName: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface McpServerStatus {
+  name: string;
+  command: string;
+  args: string[];
+  disabled: boolean;
+  connected: boolean;
+  error?: string;
+  tools: McpToolDef[];
+}
+
+export interface AppSettings {
+  apiUrl: string;
+  keyPath: string;
+  defaultModel: string;
+  defaultEffort: EffortLevel;
+  megaThink: boolean;
+  workspaceDir: string;
+}
+
+export interface ApiHealth {
+  gatewayReachable: boolean;
+  upstreamReachable: boolean;
+  models: string[];
+  hasKey: boolean;
+  error?: string;
+}
+
+export interface StreamEvent {
+  streamId: string;
+  threadId: string;
+  type:
+    | "thinking_delta"
+    | "text_delta"
+    | "tool_start"
+    | "tool_result"
+    | "routed"
+    | "done"
+    | "error";
+  delta?: string;
+  routedModel?: string;
+  toolCall?: ToolCallRecord;
+  error?: string;
+  usage?: { input_tokens: number; output_tokens: number };
+}
+
+export interface CodeFileNode {
+  name: string;
+  path: string;
+  relPath: string;
+  isDir: boolean;
+  children?: CodeFileNode[];
+}
+
+export interface CodeGitState {
+  isGitRepo: boolean;
+  branch: string;
+  statusLines: string[];
+  diff: string;
+}
+
+export interface CodeRunEvent {
+  runId: string;
+  type: "stdout" | "stderr" | "exit" | "error";
+  chunk?: string;
+  exitCode?: number;
+}
+
+export interface InitialStatePayload {
+  threads: ChatThread[];
+  projects: Project[];
+  settings: AppSettings;
+  isQuickMode: boolean;
+  initialPrompt?: string;
+}
+
+export interface XaLLDesktopBridge {
+  getInitialState(): Promise<InitialStatePayload>;
+  getApiHealth(): Promise<ApiHealth>;
+  saveSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
+  createThread(opts?: { projectId?: string | null; title?: string; model?: string; effort?: EffortLevel }): Promise<ChatThread>;
+  updateThread(threadId: string, patch: Partial<Pick<ChatThread, "title" | "projectId" | "model" | "effort" | "megaThink">>): Promise<ChatThread | null>;
+  deleteThread(threadId: string): Promise<boolean>;
+  createProject(input: { name: string; description: string; systemPrompt: string }): Promise<Project>;
+  updateProject(projectId: string, patch: Partial<Pick<Project, "name" | "description" | "systemPrompt">>): Promise<Project | null>;
+  deleteProject(projectId: string): Promise<boolean>;
+  pickProjectFiles(projectId: string): Promise<Project | null>;
+  removeProjectFile(projectId: string, fileId: string): Promise<Project | null>;
+  sendMessage(params: {
+    threadId: string;
+    content: string;
+    attachments?: Attachment[];
+    model?: string;
+    effort?: EffortLevel;
+    megaThink?: boolean;
+  }): Promise<{ streamId: string; userMessage: ChatMessage; assistantMessage: ChatMessage }>;
+  stopStream(streamId: string): Promise<void>;
+  onStreamEvent(cb: (ev: StreamEvent) => void): () => void;
+  onQuickPromote(cb: (payload: { prompt: string; model: string; effort: EffortLevel }) => void): () => void;
+  promoteQuickPrompt(payload: { prompt: string; model: string; effort: EffortLevel }): Promise<void>;
+  closeQuickWindow(): Promise<void>;
+  saveArtifactFile(defaultName: string, content: string): Promise<string | null>;
+  listMcpServers(): Promise<{ configPath: string; servers: McpServerStatus[] }>;
+  saveMcpServer(name: string, config: McpServerConfig): Promise<McpServerStatus[]>;
+  removeMcpServer(name: string): Promise<McpServerStatus[]>;
+  reloadMcpServers(): Promise<McpServerStatus[]>;
+  pickWorkspaceDir(): Promise<string | null>;
+  getWorkspaceTree(dir: string): Promise<CodeFileNode[]>;
+  readWorkspaceFile(filePath: string): Promise<{ content: string; truncated: boolean }>;
+  getWorkspaceGit(dir: string): Promise<CodeGitState>;
+  runCodeAgent(params: {
+    dir: string;
+    prompt: string;
+    modelSpec: string;
+    effort: EffortLevel;
+    megaThink: boolean;
+  }): Promise<{ runId: string }>;
+  stopCodeAgent(runId: string): Promise<void>;
+  onCodeRunEvent(cb: (ev: CodeRunEvent) => void): () => void;
+  windowControl(action: "minimize" | "maximize" | "close"): Promise<void>;
+}
+
+declare global {
+  interface Window {
+    xallDesktop?: XaLLDesktopBridge;
+  }
+}

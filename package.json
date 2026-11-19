@@ -1,0 +1,35 @@
+{
+  "name": "xall-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "XaLL Desktop — native Linux/Wayland AI workspace for XaLLmi LeM & XaLLbi IoN (Chat, Artifacts, Projects, Code, Local MCP, Quick Entry)",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "build:electron": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist-electron --out-extension:.js=.cjs",
+    "build:renderer": "vite build",
+    "build": "bun run build:electron && bun run build:renderer",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "vite",
+    "start": "bun run build && electron . --ozone-platform=wayland"
+  },
+  "dependencies": {
+    "dompurify": "^3.2.4",
+    "lucide-react": "^0.511.0",
+    "marked": "^15.0.7",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/dompurify": "^3.2.0",
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^35.1.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.1.0"
+  }
+}

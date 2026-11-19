@@ -1,0 +1,340 @@
+import fs from "node:fs";
+import type {
+  ApiHealth,
+  AppSettings,
+  ChatMessage,
+  EffortLevel,
+  Project,
+  StreamEvent,
+  ToolCallRecord,
+} from "../src/lib/types";
+import type { McpHost } from "./mcpHost";
+
+const ARTIFACT_HINT =
+  "When writing substantial standalone HTML/JS/CSS demos, SVG graphics, Mermaid diagrams, or complete self-contained modules intended for preview, you may wrap them in " +
+  '<xall-artifact identifier="slug" type="html|svg|mermaid|markdown|code" title="Short Title">...</xall-artifact> or standard fenced code blocks.';
+
+function readApiKey(keyPath: string): string | null {
+  try {
+    if (!keyPath || !fs.existsSync(keyPath)) return null;
+    const raw = fs.readFileSync(keyPath, "utf-8").trim();
+    return raw || null;
+  } catch {
+    return null;
+  }
+}
+
+export class XaLLApiClient {
+  private controllers = new Map<string, AbortController>();
+
+  async checkHealth(settings: AppSettings): Promise<ApiHealth> {
+    const base = settings.apiUrl.replace(/\/+$/, "");
+    const key = readApiKey(settings.keyPath);
+    try {
+      const hz = await fetch(`${base}/healthz`, { signal: AbortSignal.timeout(2500) });
+      if (!hz.ok) {
+        return {
+          gatewayReachable: false,
+          upstreamReachable: false,
+          models: [],
+          hasKey: Boolean(key),
+          error: `Gateway returned HTTP ${hz.status}`,
+        };
+      }
+      if (!key) {
+        return {
+          gatewayReachable: true,
+          upstreamReachable: false,
+          models: [],
+          hasKey: false,
+          error: `API key not found at ${settings.keyPath}`,
+        };
+      }
+      const st = await fetch(`${base}/v1/status`, {
+        headers: { "x-api-key": key },
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!st.ok) {
+        return {
+          gatewayReachable: true,
+          upstreamReachable: false,
+          models: [],
+          hasKey: true,
+          error: `Auth failed (HTTP ${st.status})`,
+        };
+      }
+      const data = (await st.json()) as {
+        upstream?: { reachable?: boolean; models?: string[] };
+      };
+      return {
+        gatewayReachable: true,
+        upstreamReachable: Boolean(data.upstream?.reachable),
+        models: data.upstream?.models || [],
+        hasKey: true,
+      };
+    } catch (err) {
+      return {
+        gatewayReachable: false,
+        upstreamReachable: false,
+        models: [],
+        hasKey: Boolean(key),
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  stopStream(streamId: string): void {
+    const ctrl = this.controllers.get(streamId);
+    if (ctrl) {
+      ctrl.abort();
+      this.controllers.delete(streamId);
+    }
+  }
+
+  async streamConversation(params: {
+    streamId: string;
+    threadId: string;
+    settings: AppSettings;
+    model: string;
+    effort: EffortLevel;
+    megaThink: boolean;
+    history: ChatMessage[];
+    project?: Project;
+    mcpHost: McpHost;
+    onEvent: (ev: StreamEvent) => void;
+  }): Promise<{ content: string; thinking: string; toolCalls: ToolCallRecord[]; routedModel?: string }> {
+    const { streamId, threadId, settings, model, effort, megaThink, history, project, mcpHost, onEvent } =
+      params;
+    const base = settings.apiUrl.replace(/\/+$/, "");
+    const key = readApiKey(settings.keyPath);
+    if (!key) {
+      const msg = `XaLL API key missing at ${settings.keyPath}. Run 'xall-api init' or update key path in Settings.`;
+      onEvent({ streamId, threadId, type: "error", error: msg });
+      throw new Error(msg);
+    }
+
+    const ctrl = new AbortController();
+    this.controllers.set(streamId, ctrl);
+
+    const systemParts: string[] = [ARTIFACT_HINT];
+    if (project) {
+      if (project.systemPrompt) {
+        systemParts.push(`Project instructions (${project.name}):\n${project.systemPrompt}`);
+      }
+      if (project.files.length > 0) {
+        const filesBlock = project.files
+          .map((f) => `--- File: ${f.name} ---\n${f.content.slice(0, 24_000)}`)
+          .join("\n\n");
+        systemParts.push(`Project knowledge files:\n${filesBlock}`);
+      }
+    }
+
+    const anthMessages: Array<{ role: "user" | "assistant"; content: unknown }> = [];
+    for (const m of history) {
+      if (m.role === "user") {
+        const blocks: Array<Record<string, unknown>> = [];
+        for (const att of m.attachments || []) {
+          if (att.dataUrl && att.mimeType.startsWith("image/")) {
+            const b64 = att.dataUrl.split(",")[1] || "";
+            if (b64) {
+              blocks.push({
+                type: "image",
+                source: { type: "base64", media_type: att.mimeType, data: b64 },
+              });
+            }
+          } else if (att.textContent) {
+            blocks.push({
+              type: "text",
+              text: `[Attached file: ${att.name}]\n\`\`\`\n${att.textContent.slice(0, 32_000)}\n\`\`\``,
+            });
+          }
+        }
+        blocks.push({ type: "text", text: m.content });
+        anthMessages.push({ role: "user", content: blocks.length === 1 ? m.content : blocks });
+      } else if (m.content.trim()) {
+        anthMessages.push({ role: "assistant", content: m.content });
+      }
+    }
+
+    const mcpTools = mcpHost.getActiveTools();
+    const anthTools = mcpTools.map((t) => ({
+      name: t.fullName,
+      description: `[MCP:${t.serverName}] ${t.description}`,
+      input_schema: t.inputSchema,
+    }));
+
+    let fullText = "";
+    let fullThinking = "";
+    let routedModel: string | undefined;
+    const allToolCalls: ToolCallRecord[] = [];
+    let finalUsage = { input_tokens: 0, output_tokens: 0 };
+
+    try {
+      const maxTurns = anthTools.length > 0 ? 5 : 1;
+      for (let turn = 0; turn < maxTurns; turn++) {
+        const body: Record<string, unknown> = {
+          model,
+          effort,
+          mega_think: megaThink,
+          max_tokens: effort === "ultra_low" ? 2048 : 6144,
+          stream: true,
+          system: systemParts.join("\n\n"),
+          messages: anthMessages,
+        };
+        if (anthTools.length > 0) {
+          body.tools = anthTools;
+        }
+
+        const resp = await fetch(`${base}/v1/messages`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": key,
+          },
+          body: JSON.stringify(body),
+          signal: ctrl.signal,
+        });
+
+        if (!resp.ok || !resp.body) {
+          const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
+          throw new Error(`XaLL API error (${resp.status}): ${errText.slice(0, 300)}`);
+        }
+
+        const hdrModel = resp.headers.get("x-xall-routed-model") || undefined;
+        if (hdrModel && !routedModel) {
+          routedModel = hdrModel;
+          onEvent({ streamId, threadId, type: "routed", routedModel });
+        }
+
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        let stopReason = "end_turn";
+        let turnText = "";
+        const pendingTools = new Map<number, { id: string; name: string; jsonBuf: string }>();
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let sepIdx: number;
+          while ((sepIdx = buf.indexOf("\n\n")) !== -1) {
+            const rawBlock = buf.slice(0, sepIdx);
+            buf = buf.slice(sepIdx + 2);
+            let dataLine = "";
+            for (const line of rawBlock.split("\n")) {
+              if (line.startsWith("data:")) {
+                dataLine += line.slice(5).trim();
+              }
+            }
+            if (!dataLine) continue;
+            let ev: Record<string, unknown>;
+            try {
+              ev = JSON.parse(dataLine) as Record<string, unknown>;
+            } catch {
+              continue;
+            }
+            const evType = String(ev.type || "");
+            if (evType === "message_start") {
+              const msgObj = ev.message as { usage?: { input_tokens?: number } } | undefined;
+              if (msgObj?.usage?.input_tokens) {
+                finalUsage.input_tokens = msgObj.usage.input_tokens;
+              }
+            } else if (evType === "content_block_start") {
+              const idx = Number(ev.index ?? 0);
+              const cb = ev.content_block as { type?: string; id?: string; name?: string } | undefined;
+              if (cb?.type === "tool_use") {
+                pendingTools.set(idx, {
+                  id: cb.id || `toolu_${Date.now()}_${idx}`,
+                  name: cb.name || "",
+                  jsonBuf: "",
+                });
+              }
+            } else if (evType === "content_block_delta") {
+              const idx = Number(ev.index ?? 0);
+              const d = ev.delta as Record<string, unknown> | undefined;
+              if (!d) continue;
+              if (d.type === "thinking_delta" && typeof d.thinking === "string") {
+                fullThinking += d.thinking;
+                onEvent({ streamId, threadId, type: "thinking_delta", delta: d.thinking });
+              } else if (d.type === "text_delta" && typeof d.text === "string") {
+                fullText += d.text;
+                turnText += d.text;
+                onEvent({ streamId, threadId, type: "text_delta", delta: d.text });
+              } else if (d.type === "input_json_delta" && typeof d.partial_json === "string") {
+                const pt = pendingTools.get(idx);
+                if (pt) pt.jsonBuf += d.partial_json;
+              }
+            } else if (evType === "message_delta") {
+              const d = ev.delta as { stop_reason?: string } | undefined;
+              if (d?.stop_reason) stopReason = d.stop_reason;
+              const u = ev.usage as { output_tokens?: number } | undefined;
+              if (u?.output_tokens) finalUsage.output_tokens += u.output_tokens;
+            } else if (evType === "error") {
+              const errObj = ev.error as { message?: string } | undefined;
+              throw new Error(errObj?.message || "Upstream stream error");
+            }
+          }
+        }
+
+        if (stopReason !== "tool_use" || pendingTools.size === 0) {
+          break;
+        }
+
+        // Execute local MCP tools and continue the Anthropic multi-turn loop
+        const assistantBlocks: Array<Record<string, unknown>> = [];
+        if (turnText) assistantBlocks.push({ type: "text", text: turnText });
+        const toolResults: Array<Record<string, unknown>> = [];
+
+        for (const [, pt] of pendingTools) {
+          let parsedArgs: Record<string, unknown> = {};
+          try {
+            parsedArgs = pt.jsonBuf ? (JSON.parse(pt.jsonBuf) as Record<string, unknown>) : {};
+          } catch {
+            parsedArgs = {};
+          }
+          assistantBlocks.push({ type: "tool_use", id: pt.id, name: pt.name, input: parsedArgs });
+          const rec: ToolCallRecord = {
+            id: pt.id,
+            serverName: "mcp",
+            toolName: pt.name,
+            input: parsedArgs,
+            status: "running",
+          };
+          allToolCalls.push(rec);
+          onEvent({ streamId, threadId, type: "tool_start", toolCall: { ...rec } });
+
+          const res = await mcpHost.callToolByFullName(pt.name, parsedArgs);
+          rec.serverName = res.serverName;
+          rec.toolName = res.toolName;
+          rec.output = res.text;
+          rec.isError = res.isError;
+          rec.status = res.isError ? "error" : "done";
+          onEvent({ streamId, threadId, type: "tool_result", toolCall: { ...rec } });
+          toolResults.push({
+            type: "tool_result",
+            tool_use_id: pt.id,
+            content: res.text.slice(0, 16_000),
+            is_error: res.isError,
+          });
+        }
+
+        anthMessages.push({ role: "assistant", content: assistantBlocks });
+        anthMessages.push({ role: "user", content: toolResults });
+      }
+
+      onEvent({ streamId, threadId, type: "done", usage: finalUsage });
+      return { content: fullText, thinking: fullThinking, toolCalls: allToolCalls, routedModel };
+    } catch (err) {
+      if (ctrl.signal.aborted) {
+        onEvent({ streamId, threadId, type: "done", usage: finalUsage });
+        return { content: fullText, thinking: fullThinking, toolCalls: allToolCalls, routedModel };
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      onEvent({ streamId, threadId, type: "error", error: message });
+      throw err;
+    } finally {
+      this.controllers.delete(streamId);
+    }
+  }
+}

@@ -1,0 +1,75 @@
+import { contextBridge, ipcRenderer } from "electron";
+import type {
+  AppSettings,
+  Attachment,
+  CodeRunEvent,
+  EffortLevel,
+  McpServerConfig,
+  StreamEvent,
+  XaLLDesktopBridge,
+} from "../src/lib/types";
+
+const bridge: XaLLDesktopBridge = {
+  getInitialState: () => ipcRenderer.invoke("app:get-initial-state"),
+  getApiHealth: () => ipcRenderer.invoke("app:get-api-health"),
+  saveSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke("app:save-settings", patch),
+
+  createThread: (opts) => ipcRenderer.invoke("thread:create", opts),
+  updateThread: (threadId, patch) => ipcRenderer.invoke("thread:update", threadId, patch),
+  deleteThread: (threadId) => ipcRenderer.invoke("thread:delete", threadId),
+
+  createProject: (input) => ipcRenderer.invoke("project:create", input),
+  updateProject: (projectId, patch) => ipcRenderer.invoke("project:update", projectId, patch),
+  deleteProject: (projectId) => ipcRenderer.invoke("project:delete", projectId),
+  pickProjectFiles: (projectId) => ipcRenderer.invoke("project:pick-files", projectId),
+  removeProjectFile: (projectId, fileId) => ipcRenderer.invoke("project:remove-file", projectId, fileId),
+
+  sendMessage: (params: {
+    threadId: string;
+    content: string;
+    attachments?: Attachment[];
+    model?: string;
+    effort?: EffortLevel;
+    megaThink?: boolean;
+  }) => ipcRenderer.invoke("chat:send", params),
+  stopStream: (streamId: string) => ipcRenderer.invoke("chat:stop", streamId),
+  onStreamEvent: (cb: (ev: StreamEvent) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: StreamEvent) => cb(payload);
+    ipcRenderer.on("chat:stream-event", listener);
+    return () => ipcRenderer.removeListener("chat:stream-event", listener);
+  },
+
+  onQuickPromote: (cb: (payload: { prompt: string; model: string; effort: EffortLevel }) => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: { prompt: string; model: string; effort: EffortLevel },
+    ) => cb(payload);
+    ipcRenderer.on("quick:promote-to-main", listener);
+    return () => ipcRenderer.removeListener("quick:promote-to-main", listener);
+  },
+  promoteQuickPrompt: (payload) => ipcRenderer.invoke("quick:promote", payload),
+  closeQuickWindow: () => ipcRenderer.invoke("quick:close"),
+
+  saveArtifactFile: (defaultName, content) => ipcRenderer.invoke("artifact:save-file", defaultName, content),
+
+  listMcpServers: () => ipcRenderer.invoke("mcp:list"),
+  saveMcpServer: (name: string, config: McpServerConfig) => ipcRenderer.invoke("mcp:save", name, config),
+  removeMcpServer: (name: string) => ipcRenderer.invoke("mcp:remove", name),
+  reloadMcpServers: () => ipcRenderer.invoke("mcp:reload"),
+
+  pickWorkspaceDir: () => ipcRenderer.invoke("code:pick-dir"),
+  getWorkspaceTree: (dir: string) => ipcRenderer.invoke("code:tree", dir),
+  readWorkspaceFile: (filePath: string) => ipcRenderer.invoke("code:read-file", filePath),
+  getWorkspaceGit: (dir: string) => ipcRenderer.invoke("code:git", dir),
+  runCodeAgent: (params) => ipcRenderer.invoke("code:run", params),
+  stopCodeAgent: (runId: string) => ipcRenderer.invoke("code:stop", runId),
+  onCodeRunEvent: (cb: (ev: CodeRunEvent) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: CodeRunEvent) => cb(payload);
+    ipcRenderer.on("code:run-event", listener);
+    return () => ipcRenderer.removeListener("code:run-event", listener);
+  },
+
+  windowControl: (action) => ipcRenderer.invoke("window:control", action),
+};
+
+contextBridge.exposeInMainWorld("xallDesktop", bridge);
