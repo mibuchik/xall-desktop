@@ -1256,7 +1256,8 @@ button {
   transform: rotate(180deg);
 }
 
-/* Popover panel: closed by default, flex column only when :popover-open */
+/* Popover panel: closed by default, flex column only when :popover-open,
+   with native @starting-style + allow-discrete + overlay top-layer enter/exit */
 [popover].pop-panel {
   border: 1px solid var(--border-strong);
   border-radius: 12px;
@@ -1268,16 +1269,57 @@ button {
   max-height: min(420px, calc(100vh - 24px));
   overflow-y: auto;
   box-shadow: var(--shadow-modal);
+  opacity: 0;
+
+  /* Fast asymmetric exit (140ms) + discrete top-layer overlay/display */
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 140ms;
+  transition-timing-function: ease-out;
+  /* MANDATORY (modern-web-guidance: animate-to-from-top-layer): separate after transition */
+  transition-behavior: allow-discrete;
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(0.94);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition-duration: 90ms;
+  }
 }
 
 [popover].pop-panel:is(:popover-open, .\:popover-open) {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  opacity: 1;
+
+  /* Spring enter timing (250ms) with ease-out fallback + inline linear() spring on transform only */
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 180ms, 280ms, 180ms, 180ms;
+  transition-timing-function: ease-out, ease-out, ease-out, ease-out;
+  transition-timing-function:
+    ease-out,
+    linear(0, 0.012, 0.048 2.4%, 0.19 5.5%, 0.67 14.5%, 0.91 21%, 1.032 29%, 1.045 35%, 1.018 46%, 0.996 62%, 1.001 82%, 1),
+    ease-out,
+    ease-out;
+  transition-behavior: allow-discrete;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(1) translateY(0);
+
+    @starting-style {
+      transform: scale(0.93) translateY(4px);
+    }
+  }
 }
 
-/* MANDATORY (modern-web-guidance: viewport-aware-dropdowns):
-   gate inset: auto + margin + position-area strictly inside @supports */
+/* MANDATORY (modern-web-guidance: viewport-aware-dropdowns + natural-interactions):
+   gate inset: auto + margin + position-area strictly inside @supports;
+   align transform-origin with the corner touching the trigger */
 @supports (position-area: block-end) {
   [popover].pop-panel {
     inset: auto;
@@ -1288,21 +1330,25 @@ button {
   [popover].pop-panel.pop-down-start {
     position-area: block-end span-inline-end;
     margin-block-start: 6px;
+    transform-origin: top left;
   }
 
   [popover].pop-panel.pop-down-end {
     position-area: block-end span-inline-start;
     margin-block-start: 6px;
+    transform-origin: top right;
   }
 
   [popover].pop-panel.pop-up-start {
     position-area: block-start span-inline-end;
     margin-block-end: 6px;
+    transform-origin: bottom left;
   }
 
   [popover].pop-panel.pop-up-end {
     position-area: block-start span-inline-start;
     margin-block-end: 6px;
+    transform-origin: bottom right;
   }
 }
 
@@ -2226,7 +2272,7 @@ button {
   background: var(--code-bg);
 }
 
-/* Native Modal <dialog> (modern-web-guidance: dialog + light-dismiss-a-dialog) */
+/* Native Modal <dialog> (modern-web-guidance: dialog + light-dismiss-a-dialog + animate-to-from-top-layer) */
 dialog.xall-dialog {
   padding: 0;
   border: 1px solid var(--border-default);
@@ -2236,12 +2282,49 @@ dialog.xall-dialog {
   width: min(720px, 92vw);
   max-height: 84vh;
   box-shadow: var(--shadow-modal);
+  opacity: 0;
+
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 160ms;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(0.95) translateY(8px);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition-duration: 100ms;
+  }
 }
 
 dialog.xall-dialog[open] {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  opacity: 1;
+
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 200ms, 320ms, 200ms, 200ms;
+  transition-timing-function: ease-out, ease-out, ease-out, ease-out;
+  transition-timing-function:
+    ease-out,
+    linear(0, 0.012, 0.048 2.4%, 0.19 5.5%, 0.67 14.5%, 0.91 21%, 1.032 29%, 1.045 35%, 1.018 46%, 0.996 62%, 1.001 82%, 1),
+    ease-out,
+    ease-out;
+  transition-behavior: allow-discrete;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(1) translateY(0);
+
+    @starting-style {
+      transform: scale(0.94) translateY(10px);
+    }
+  }
 }
 
 dialog.xall-dialog:modal {
@@ -2249,10 +2332,30 @@ dialog.xall-dialog:modal {
 }
 
 dialog.xall-dialog::backdrop {
-  background: var(--backdrop-bg);
-  backdrop-filter: blur(4px);
+  background: transparent;
+  backdrop-filter: blur(0px);
   overflow: hidden;
   overscroll-behavior: contain;
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 180ms;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog.xall-dialog[open]::backdrop {
+  background: var(--backdrop-bg);
+  backdrop-filter: blur(5px);
+
+  @starting-style {
+    background: transparent;
+    backdrop-filter: blur(0px);
+  }
+}
+
+.dialog-tab-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .dialog-head {
@@ -2389,11 +2492,263 @@ dialog.xall-dialog::backdrop {
   -webkit-app-region: no-drag;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+/* =====================================================================
+   Expressive Spring Motion System (Raycast + Apple-grade micro-physics)
+   - Strictly GPU compositor properties (transform, scale, opacity, background-position)
+   - Opt-in spatial motion via @media (prefers-reduced-motion: no-preference)
+   - Inline linear() springs with ease-out fallback; zero global 0.01ms hacks
+   ===================================================================== */
+
+@keyframes xall-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
   }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes xall-pane-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes xall-accordion-open {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes xall-chip-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes xall-tab-fade {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes xall-quick-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes xall-shimmer-sweep {
+  0% {
+    background-position: 180% 50%;
+  }
+  100% {
+    background-position: -80% 50%;
+  }
+}
+
+@keyframes xall-calm-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.84);
+  }
+}
+
+@keyframes xall-composer-breathe {
+  0%,
+  100% {
+    border-color: var(--border-default);
+    box-shadow: var(--shadow-composer);
+  }
+  50% {
+    border-color: var(--accent-border);
+    box-shadow: var(--shadow-composer), 0 0 0 2px var(--accent-soft);
+  }
+}
+
+/* Shimmer text & calm living indicators */
+.shimmer-text {
+  background-image: linear-gradient(
+    90deg,
+    var(--text-muted) 0%,
+    var(--accent) 45%,
+    var(--text-primary) 55%,
+    var(--text-muted) 100%
+  );
+  background-size: 240% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmer-text {
+    background: none;
+    color: var(--accent);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .shimmer-text {
+    animation: xall-shimmer-sweep 2.4s linear infinite;
+  }
+
+  .pulse-dot {
+    animation: xall-calm-pulse 2s ease-in-out infinite;
+  }
+
+  .live-icon {
+    color: var(--accent);
+    animation: xall-calm-pulse 2.2s ease-in-out infinite;
+  }
+
+  .composer-box.is-streaming {
+    animation: xall-composer-breathe 2.6s ease-in-out infinite;
+  }
+
+  /* Tactile spring press & hover feedback on interactive controls */
+  :where(
+      .btn-primary,
+      .btn-secondary,
+      .btn-ghost,
+      .new-chat-btn,
+      .nav-tab,
+      .toggle-pill,
+      .select-trigger,
+      .send-btn,
+      .starter-card,
+      .artifact-chip-card,
+      .theme-card,
+      .project-card,
+      .code-git-pill,
+      .pop-item,
+      .win-btn
+    ) {
+    transition-property: background-color, border-color, color, box-shadow, transform, opacity;
+    transition-duration: 150ms, 150ms, 150ms, 180ms, 240ms, 150ms;
+    transition-timing-function: ease-out;
+    transition-timing-function:
+      ease-out,
+      ease-out,
+      ease-out,
+      ease-out,
+      linear(0, 0.02, 0.08 4%, 0.42 12%, 0.86 22%, 1.03 33%, 1.02 45%, 0.997 65%, 1),
+      ease-out;
+  }
+
+  :where(
+      .btn-primary,
+      .btn-secondary,
+      .btn-ghost,
+      .new-chat-btn,
+      .toggle-pill,
+      .select-trigger,
+      .code-git-pill,
+      .theme-card,
+      .project-card,
+      .artifact-chip-card,
+      .starter-card
+    ):active:not(:disabled) {
+    transform: scale(0.975);
+  }
+
+  .send-btn:active:not(:disabled),
+  .win-btn:active {
+    transform: scale(0.92);
+  }
+
+  .send-btn svg {
+    transition: transform 220ms ease-out;
+  }
+
+  .send-btn:hover:not(:disabled) svg {
+    transform: translateY(-1.5px);
+  }
+
+  /* Subtle elevation lift on tactile cards */
+  .starter-card:hover,
+  .artifact-chip-card:hover,
+  .theme-card:hover {
+    transform: translateY(-1.5px);
+  }
+
+  .pop-item:hover {
+    transform: translateX(1.5px);
+  }
+
+  /* Entrance animations (fill-mode: backwards ensures final state opacity: 1 always!) */
+  .msg-row,
+  .code-run-card {
+    animation: xall-fade-up 240ms ease-out backwards;
+  }
+
+  .artifact-pane,
+  .code-inspector {
+    animation: xall-pane-slide-in 260ms ease-out backwards;
+  }
+
+  .accordion-enter {
+    animation: xall-accordion-open 200ms ease-out backwards;
+  }
+
+  .chip-pop {
+    animation: xall-chip-pop 280ms ease-out backwards;
+    animation-timing-function: linear(0, 0.02, 0.1 4%, 0.52 13%, 0.94 23%, 1.06 34%, 1.01 50%, 0.997 72%, 1);
+  }
+
+  .view-pane,
+  .tab-stage,
+  .dialog-tab-stage {
+    animation: xall-tab-fade 190ms ease-out backwards;
+  }
+
+  .quick-shell {
+    animation: xall-quick-enter 240ms ease-out backwards;
+  }
+
+  /* Stagger cascade for hero starter cards */
+  .hero-emblem {
+    animation: xall-chip-pop 340ms ease-out backwards;
+    animation-timing-function: linear(0, 0.02, 0.1 4%, 0.52 13%, 0.94 23%, 1.06 34%, 1.01 50%, 0.997 72%, 1);
+  }
+
+  .starter-grid .starter-card {
+    animation: xall-fade-up 280ms ease-out backwards;
+  }
+  .starter-grid .starter-card:nth-child(1) { animation-delay: 20ms; }
+  .starter-grid .starter-card:nth-child(2) { animation-delay: 65ms; }
+  .starter-grid .starter-card:nth-child(3) { animation-delay: 110ms; }
+  .starter-grid .starter-card:nth-child(4) { animation-delay: 155ms; }
 }

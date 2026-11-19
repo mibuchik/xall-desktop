@@ -140,7 +140,7 @@ export function Composer({
   return (
     <div className="composer-wrap">
       <div
-        className={`composer-box ${dragging ? "dragging" : ""}`}
+        className={`composer-box ${dragging ? "dragging" : ""} ${isStreaming ? "is-streaming" : ""}`}
         onDragOver={(e) => {
           e.preventDefault();
           setDragging(true);
@@ -151,7 +151,7 @@ export function Composer({
         {attachments.length > 0 ? (
           <div className="msg-attachments" style={{ marginBottom: 2 }}>
             {attachments.map((att) => (
-              <span key={att.id} className="chip">
+              <span key={att.id} className="chip chip-pop">
                 {att.name}
                 <button
                   type="button"

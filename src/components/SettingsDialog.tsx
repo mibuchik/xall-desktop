@@ -229,6 +229,7 @@ export function SettingsDialog({
       </div>
 
       <div className="dialog-body scroller">
+        <div key={tab} className="dialog-tab-stage">
         {tab === "appearance" ? (
           <>
             <div className="field-group">
@@ -463,6 +464,7 @@ binds {
             </p>
           </>
         ) : null}
+        </div>
       </div>
 
       <div className="dialog-foot">

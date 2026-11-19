@@ -222,11 +222,11 @@ function RunCard({
         <div className="code-run-prompt">{run.prompt}</div>
         <div className="code-run-meta-row">
           <div className="code-run-badges">
-            <span className="code-status-pill" style={{ color: statusColor }}>
+            <span className={`code-status-pill ${run.status === "running" ? "is-running" : ""}`} style={{ color: statusColor }}>
               <span
-                className={`health-dot ${run.status === "running" ? "warn" : run.status === "done" ? "ok" : "err"}`}
+                className={`health-dot ${run.status === "running" ? "warn pulse-dot" : run.status === "done" ? "ok" : "err"}`}
               />
-              {statusLabel}
+              <span className={run.status === "running" ? "shimmer-text" : ""}>{statusLabel}</span>
             </span>
             <span className="chip">{run.modelSpec.includes("ion") ? "IoN" : "LeM"}</span>
             <span className="chip">{t.effortLabels[run.effort] || run.effort}</span>
@@ -278,7 +278,7 @@ function RunCard({
       </div>
 
       {!collapsed ? (
-        <pre className="code-run-output scroller">{run.output || "..."}</pre>
+        <pre className="code-run-output accordion-enter scroller">{run.output || "..."}</pre>
       ) : null}
     </article>
   );
@@ -699,11 +699,11 @@ export function CodeWorkspace({
 
           {/* Floating Claude/Codex-style Code Composer */}
           <div className="composer-wrap">
-            <div className="composer-box">
+            <div className={`composer-box ${activeRunId ? "is-streaming" : ""}`}>
               {attachedFiles.length > 0 ? (
                 <div className="msg-attachments" style={{ marginBottom: 2 }}>
                   {attachedFiles.map((relPath) => (
-                    <span key={relPath} className="chip accent">
+                    <span key={relPath} className="chip accent chip-pop">
                       <AtSign size={11} />
                       {relPath}
                       <button
@@ -843,7 +843,7 @@ export function CodeWorkspace({
             </div>
 
             {inspectorTab === "changes" ? (
-              <div className="code-inspector-body">
+              <div key="changes" className="code-inspector-body tab-stage">
                 {!gitState?.isGitRepo ? (
                   <div className="code-inspector-empty">{t.notGitRepo}</div>
                 ) : changedFilesCount === 0 ? (
@@ -986,7 +986,7 @@ export function CodeWorkspace({
               </div>
             ) : (
               /* Files Tab: Searchable Tree + Line-Numbered Preview */
-              <div className="code-files-split">
+              <div key="files" className="code-files-split tab-stage">
                 <div className="code-tree-pane">
                   <div className="code-file-search">
                     <Search size={13} />

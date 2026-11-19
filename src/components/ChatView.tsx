@@ -54,7 +54,7 @@ function ThinkingBlock({
       : t.reasoningTrace;
 
   return (
-    <div className="think-box">
+    <div className={`think-box ${isLive ? "is-live" : ""}`}>
       <button
         type="button"
         className="think-toggle"
@@ -62,12 +62,12 @@ function ThinkingBlock({
         aria-expanded={open}
       >
         <span className="think-toggle-left">
-          <BrainCircuit size={14} />
-          <span>{label}</span>
+          <BrainCircuit size={14} className={isLive ? "live-icon" : ""} />
+          <span className={isLive ? "shimmer-text" : ""}>{label}</span>
         </span>
         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </button>
-      {open ? <div className="think-body scroller">{thinking}</div> : null}
+      {open ? <div className="think-body accordion-enter scroller">{thinking}</div> : null}
     </div>
   );
 }
@@ -96,7 +96,7 @@ function ToolCallCard({ t, tc }: { t: UiStrings; tc: ToolCallRecord }) {
         </span>
       </button>
       {open ? (
-        <div className="tool-card-body">
+        <div className="tool-card-body accordion-enter">
           <div>{t.toolInput}</div>
           <pre className="scroller">{JSON.stringify(tc.input, null, 2)}</pre>
           {tc.output ? (
@@ -260,7 +260,7 @@ export function ChatView({
                   {cleanMd ? (
                     <SafeMarkdown markdown={cleanMd} />
                   ) : isStreaming && isLast ? (
-                    <div style={{ color: "var(--text-muted)", fontSize: 13 }}>{t.generating}</div>
+                    <div className="shimmer-text" style={{ fontSize: 13.5 }}>{t.generating}</div>
                   ) : null}
 
                   {arts.length > 0 ? (
