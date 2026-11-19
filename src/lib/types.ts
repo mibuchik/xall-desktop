@@ -172,12 +172,15 @@ export interface CodeFileDiff {
 
 export interface CodeGitState {
   isGitRepo: boolean;
+  mode?: "git" | "snapshot";
   branch: string;
   statusLines: string[];
   diff: string;
   files: CodeFileDiff[];
   totalAdded: number;
   totalRemoved: number;
+  snapshotLimited?: boolean;
+  canInitGit?: boolean;
 }
 
 export interface CodeRunEvent {
@@ -305,6 +308,8 @@ export interface XaLLDesktopBridge {
   readWorkspaceFile(filePath: string): Promise<{ content: string; truncated: boolean }>;
   getWorkspaceGit(dir: string): Promise<CodeGitState>;
   discardWorkspaceFile(dir: string, relPath: string): Promise<{ ok: boolean; error?: string }>;
+  resetWorkspaceBaseline(dir: string): Promise<CodeGitState>;
+  initWorkspaceGit(dir: string): Promise<{ ok: boolean; error?: string }>;
   runCodeAgent(params: {
     dir: string;
     prompt: string;

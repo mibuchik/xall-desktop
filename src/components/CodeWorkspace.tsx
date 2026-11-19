@@ -617,6 +617,18 @@ export function CodeWorkspace({
     }
   };
 
+  const handleResetBaseline = async () => {
+    const next = await bridge.resetWorkspaceBaseline(dir);
+    setGitState(next);
+  };
+
+  const handleInitGit = async () => {
+    const res = await bridge.initWorkspaceGit(dir);
+    if (res.ok) {
+      await loadWorkspace(dir);
+    }
+  };
+
   const pushSystemNoticeCard = (title: string, body: string) => {
     const now = Date.now();
     setRuns((prev) => [
@@ -884,7 +896,7 @@ export function CodeWorkspace({
             {t.openFolder}
           </button>
 
-          {gitState?.isGitRepo ? (
+          {gitState ? (
             <button
               type="button"
               className="code-git-pill"
@@ -894,8 +906,17 @@ export function CodeWorkspace({
               }}
               title={t.gitStatusAndDiff}
             >
-              <GitBranch size={12} color="var(--accent)" />
-              <span>{gitState.branch}</span>
+              {gitState.isGitRepo ? (
+                <>
+                  <GitBranch size={12} color="var(--accent)" />
+                  <span>{gitState.branch}</span>
+                </>
+              ) : (
+                <>
+                  <History size={12} color="var(--accent)" />
+                  <span>{t.snapshotModeBadge}</span>
+                </>
+              )}
               {changedFilesCount > 0 ? (
                 <>
                   <span className="code-sep">·</span>
@@ -1164,6 +1185,9 @@ export function CodeWorkspace({
             onToggleAttachFile={toggleAttachFile}
             onReadFile={(fp) => bridge.readWorkspaceFile(fp)}
             onDiscardFile={handleDiscardFile}
+            onResetBaseline={handleResetBaseline}
+            onInitGit={handleInitGit}
+            onPickProjectFolder={() => void handlePickFolder()}
             onRunShellCommand={handleRunShell}
             onStopShellCommand={handleStopShell}
             onLaunchSubagent={handleLaunchSubagent}

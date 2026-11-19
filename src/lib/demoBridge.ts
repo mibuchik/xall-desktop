@@ -700,9 +700,37 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
       };
     },
     async getWorkspaceGit() {
-      return demoGit;
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("nonGitDemo") === "1") {
+        const limited = params.get("nonGitLimited") === "1";
+        return {
+          ...demoGit,
+          isGitRepo: false,
+          mode: "snapshot" as const,
+          branch: "",
+          snapshotLimited: limited,
+          canInitGit: !limited,
+        };
+      }
+      return { ...demoGit, mode: "git" as const, canInitGit: false };
     },
     async discardWorkspaceFile() {
+      return { ok: true };
+    },
+    async resetWorkspaceBaseline() {
+      return {
+        isGitRepo: false,
+        mode: "snapshot" as const,
+        branch: "",
+        statusLines: [],
+        diff: "",
+        files: [],
+        totalAdded: 0,
+        totalRemoved: 0,
+        canInitGit: true,
+      };
+    },
+    async initWorkspaceGit() {
       return { ok: true };
     },
     async runCodeAgent({ prompt }) {

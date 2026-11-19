@@ -4,6 +4,12 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ShellTaskRunner,
+  WorkspaceSnapshotTracker,
+  buildUnifiedDiff,
+  discardWorkspaceFile,
+  initWorkspaceGit,
+  inspectWorkspaceGit,
+  isBroadRootDir,
   listInstalledSkills,
   listRepoMarkdownArtifacts,
   parseGitDiffByFile,
@@ -121,5 +127,71 @@ describe("codeRunner git diff parser and path guard", () => {
     const loaded = readSkillContent("alpha-skill", repoDir, globalDir);
     expect(loaded?.content).toContain("Repo body");
     expect(readSkillContent("../../etc/passwd", repoDir, globalDir)).toBeNull();
+  });
+
+  it("computes unified diffs, tracks non-git folder changes, discards, and resets baseline", async () => {
+    const u = buildUnifiedDiff("app.ts", "const a = 1;\nconst b = 2;\n", "const a = 1;\nconst b = 3;\nconst c = 4;\n");
+    expect(u.added).toBe(2);
+    expect(u.removed).toBe(1);
+    expect(u.diff).toContain("@@");
+    expect(u.diff).toContain("-const b = 2;");
+    expect(u.diff).toContain("+const b = 3;");
+    expect(u.diff).toContain("+const c = 4;");
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-nongit-"));
+    tmpDirs.push(dir);
+    fs.writeFileSync(path.join(dir, "main.py"), "x = 1\ny = 2\n", "utf-8");
+
+    const tracker = new WorkspaceSnapshotTracker();
+    const initial = await inspectWorkspaceGit(dir, tracker);
+    expect(initial.isGitRepo).toBe(false);
+    expect(initial.mode).toBe("snapshot");
+    expect(initial.files).toHaveLength(0);
+    expect(initial.canInitGit).toBe(true);
+
+    // Modify existing file & create a brand new file
+    fs.writeFileSync(path.join(dir, "main.py"), "x = 1\ny = 99\n", "utf-8");
+    fs.writeFileSync(path.join(dir, "new_helper.py"), "def hi():\n    return 42\n", "utf-8");
+
+    const changed = await inspectWorkspaceGit(dir, tracker);
+    expect(changed.files.map((f) => `${f.status}:${f.path}`)).toEqual([
+      "M:main.py",
+      "A:new_helper.py",
+    ]);
+    expect(changed.totalAdded).toBe(3);
+    expect(changed.totalRemoved).toBe(1);
+
+    // Discard restores main.py and removes newly added new_helper.py
+    expect((await discardWorkspaceFile(dir, "main.py", tracker)).ok).toBe(true);
+    expect(fs.readFileSync(path.join(dir, "main.py"), "utf-8")).toBe("x = 1\ny = 2\n");
+    expect((await discardWorkspaceFile(dir, "new_helper.py", tracker)).ok).toBe(true);
+    expect(fs.existsSync(path.join(dir, "new_helper.py"))).toBe(false);
+
+    // Edit again and accept baseline
+    fs.writeFileSync(path.join(dir, "main.py"), "x = 777\n", "utf-8");
+    tracker.resetBaseline(dir);
+    const afterReset = await inspectWorkspaceGit(dir, tracker);
+    expect(afterReset.files).toHaveLength(0);
+  });
+
+  it("guards home/root directories against git init and supports unborn git repos with untracked diffs", async () => {
+    expect(isBroadRootDir(os.homedir())).toBe(true);
+    expect(isBroadRootDir("/")).toBe(true);
+    const homeInit = await initWorkspaceGit(os.homedir());
+    expect(homeInit.ok).toBe(false);
+
+    // Fresh git init (0 commits / unborn HEAD) + untracked text file gets real +line diff
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-unborn-git-"));
+    tmpDirs.push(dir);
+    const tracker = new WorkspaceSnapshotTracker();
+    expect((await initWorkspaceGit(dir, tracker)).ok).toBe(true);
+    fs.writeFileSync(path.join(dir, "hello.ts"), "export const v = 1;\nexport const w = 2;\n", "utf-8");
+
+    const state = await inspectWorkspaceGit(dir, tracker);
+    expect(state.isGitRepo).toBe(true);
+    expect(state.mode).toBe("git");
+    expect(state.files).toHaveLength(1);
+    expect(state.files[0]).toMatchObject({ path: "hello.ts", status: "??", added: 2, removed: 0 });
+    expect(state.files[0].diff).toContain("+export const v = 1;");
   });
 });

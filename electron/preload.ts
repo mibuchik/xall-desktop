@@ -63,6 +63,8 @@ const bridge: XaLLDesktopBridge = {
   readWorkspaceFile: (filePath: string) => ipcRenderer.invoke("code:read-file", filePath),
   getWorkspaceGit: (dir: string) => ipcRenderer.invoke("code:git", dir),
   discardWorkspaceFile: (dir: string, relPath: string) => ipcRenderer.invoke("code:discard-file", dir, relPath),
+  resetWorkspaceBaseline: (dir: string) => ipcRenderer.invoke("code:reset-baseline", dir),
+  initWorkspaceGit: (dir: string) => ipcRenderer.invoke("code:init-git", dir),
   runCodeAgent: (params) => ipcRenderer.invoke("code:run", params),
   stopCodeAgent: (runId: string) => ipcRenderer.invoke("code:stop", runId),
   onCodeRunEvent: (cb: (ev: CodeRunEvent) => void) => {

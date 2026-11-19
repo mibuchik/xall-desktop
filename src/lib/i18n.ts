@@ -141,6 +141,11 @@ export interface UiStrings {
   codeCopyDiff: string;
   codeOpenFile: string;
   codeNoDiffForFile: string;
+  snapshotModeBadge: string;
+  snapshotClean: string;
+  snapshotResetBaseline: string;
+  snapshotInitGit: string;
+  snapshotLimitedHint: string;
   // Code Overview right panel
   ovTitle: string;
   ovBack: string;
@@ -466,7 +471,13 @@ const RU: UiStrings = {
   ],
   codeCopyDiff: "Копировать diff",
   codeOpenFile: "Открыть файл",
-  codeNoDiffForFile: "Для этого файла нет текстового diff (новый неотслеживаемый или бинарный файл).",
+  codeNoDiffForFile: "Для этого файла нет текстового diff (бинарный или слишком большой файл).",
+  snapshotModeBadge: "Снимок",
+  snapshotClean: "Изменений с момента открытия папки нет (режим локального снимка).",
+  snapshotResetBaseline: "Обновить базу",
+  snapshotInitGit: "Инициализировать Git",
+  snapshotLimitedHint:
+    "Большая или домашняя папка: отслеживаются только файлы верхнего уровня и @-прикреплённые. Выберите папку проекта для полного ревью.",
   ovTitle: "Обзор",
   ovBack: "Обзор",
   ovReview: "Ревью",
@@ -786,7 +797,13 @@ const EN: UiStrings = {
   ],
   codeCopyDiff: "Copy diff",
   codeOpenFile: "Open file",
-  codeNoDiffForFile: "No text diff available for this file (untracked or binary).",
+  codeNoDiffForFile: "No text diff available for this file (binary or too large).",
+  snapshotModeBadge: "Snapshot",
+  snapshotClean: "No changes since folder opened (local snapshot mode).",
+  snapshotResetBaseline: "Accept baseline",
+  snapshotInitGit: "Initialize Git",
+  snapshotLimitedHint:
+    "Broad or home directory detected: tracking top-level & @-attached files only. Open a specific project folder for full recursive review.",
   ovTitle: "Overview",
   ovBack: "Overview",
   ovReview: "Review",

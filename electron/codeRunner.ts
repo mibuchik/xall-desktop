@@ -170,64 +170,530 @@ export function parseGitDiffByFile(
   return { files, totalAdded, totalRemoved };
 }
 
-export async function inspectWorkspaceGit(dir: string): Promise<CodeGitState> {
+const MAX_SNAPSHOT_FILES = 500;
+const MAX_SNAPSHOT_TOTAL_BYTES = 16 * 1024 * 1024;
+const MAX_SNAPSHOT_FILE_BYTES = 256 * 1024;
+const MAX_SNAPSHOT_DEPTH = 4;
+
+export function isBroadRootDir(dir: string): boolean {
+  const abs = path.resolve(dir || "");
+  const home = path.resolve(os.homedir());
+  const root = path.parse(abs).root;
+  return (
+    abs === home ||
+    abs === root ||
+    abs === "/tmp" ||
+    abs === "/var" ||
+    abs === "/usr" ||
+    abs === "/etc"
+  );
+}
+
+function readTextFileIfSafe(fullPath: string): string | null {
   try {
-    const { stdout: branchOut } = await execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-      cwd: dir,
-      timeout: 3000,
-    });
-    const { stdout: statusOut } = await execFileAsync("git", ["status", "--short"], {
-      cwd: dir,
-      timeout: 3000,
-    });
-    const { stdout: unstagedDiff } = await execFileAsync("git", ["diff"], {
-      cwd: dir,
-      timeout: 5000,
-      maxBuffer: 4 * 1024 * 1024,
-    });
-    const { stdout: stagedDiff } = await execFileAsync("git", ["diff", "--cached"], {
-      cwd: dir,
-      timeout: 5000,
-      maxBuffer: 4 * 1024 * 1024,
-    });
-
-    const combinedDiff = [unstagedDiff.trimEnd(), stagedDiff.trimEnd()].filter(Boolean).join("\n");
-    const statusLines = statusOut
-      .split("\n")
-      .map((l) => l.trimEnd())
-      .filter(Boolean);
-    const parsed = parseGitDiffByFile(statusLines, combinedDiff);
-
-    return {
-      isGitRepo: true,
-      branch: branchOut.trim(),
-      statusLines,
-      diff: combinedDiff,
-      files: parsed.files,
-      totalAdded: parsed.totalAdded,
-      totalRemoved: parsed.totalRemoved,
-    };
+    const st = fs.statSync(fullPath);
+    if (!st.isFile() || st.size > MAX_SNAPSHOT_FILE_BYTES) return null;
+    const buf = fs.readFileSync(fullPath);
+    // Reject binary files containing NUL bytes
+    const checkLen = Math.min(buf.length, 8192);
+    for (let i = 0; i < checkLen; i++) {
+      if (buf[i] === 0) return null;
+    }
+    return buf.toString("utf-8").replace(/\r\n/g, "\n");
   } catch {
+    return null;
+  }
+}
+
+function splitLinesForDiff(text: string): string[] {
+  if (!text) return [];
+  const norm = text.replace(/\r\n/g, "\n");
+  const lines = norm.split("\n");
+  if (lines.length > 0 && lines[lines.length - 1] === "") {
+    lines.pop();
+  }
+  return lines;
+}
+
+export function buildUnifiedDiff(
+  relPath: string,
+  beforeText: string,
+  afterText: string,
+  contextLines = 3,
+): { diff: string; added: number; removed: number } {
+  const aLines = splitLinesForDiff(beforeText);
+  const bLines = splitLinesForDiff(afterText);
+
+  if (aLines.length === 0 && bLines.length === 0) {
+    return { diff: "", added: 0, removed: 0 };
+  }
+
+  if (aLines.length === 0) {
+    const body = bLines.map((l) => `+${l}`).join("\n");
+    const diff = [
+      `diff --git a/${relPath} b/${relPath}`,
+      "--- /dev/null",
+      `+++ b/${relPath}`,
+      `@@ -0,0 +1,${bLines.length} @@`,
+      body,
+    ].join("\n");
+    return { diff, added: bLines.length, removed: 0 };
+  }
+
+  if (bLines.length === 0) {
+    const body = aLines.map((l) => `-${l}`).join("\n");
+    const diff = [
+      `diff --git a/${relPath} b/${relPath}`,
+      `--- a/${relPath}`,
+      "+++ /dev/null",
+      `@@ -1,${aLines.length} +0,0 @@`,
+      body,
+    ].join("\n");
+    return { diff, added: 0, removed: aLines.length };
+  }
+
+  // Trim identical prefix & suffix so edits in large files stay O(changed^2)
+  let prefix = 0;
+  while (prefix < aLines.length && prefix < bLines.length && aLines[prefix] === bLines[prefix]) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < aLines.length - prefix &&
+    suffix < bLines.length - prefix &&
+    aLines[aLines.length - 1 - suffix] === bLines[bLines.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  if (prefix + suffix >= aLines.length && prefix + suffix >= bLines.length) {
+    return { diff: "", added: 0, removed: 0 };
+  }
+
+  const aMid = aLines.slice(prefix, aLines.length - suffix);
+  const bMid = bLines.slice(prefix, bLines.length - suffix);
+
+  type Op = { type: "eq" | "del" | "add"; line: string };
+  const midOps: Op[] = [];
+
+  // Run exact LCS when middle slice is reasonably bounded; otherwise clean block replace
+  if (aMid.length * bMid.length <= 250_000) {
+    const m = aMid.length;
+    const n = bMid.length;
+    const dp = new Int32Array((m + 1) * (n + 1));
+    const stride = n + 1;
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        if (aMid[i] === bMid[j]) {
+          dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)] + 1;
+        } else {
+          const down = dp[(i + 1) * stride + j];
+          const right = dp[i * stride + (j + 1)];
+          dp[i * stride + j] = down >= right ? down : right;
+        }
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (aMid[i] === bMid[j]) {
+        midOps.push({ type: "eq", line: aMid[i] });
+        i++;
+        j++;
+      } else if (dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)]) {
+        midOps.push({ type: "del", line: aMid[i] });
+        i++;
+      } else {
+        midOps.push({ type: "add", line: bMid[j] });
+        j++;
+      }
+    }
+    while (i < m) midOps.push({ type: "del", line: aMid[i++] });
+    while (j < n) midOps.push({ type: "add", line: bMid[j++] });
+  } else {
+    for (const l of aMid) midOps.push({ type: "del", line: l });
+    for (const l of bMid) midOps.push({ type: "add", line: l });
+  }
+
+  let added = 0;
+  let removed = 0;
+  for (const op of midOps) {
+    if (op.type === "add") added++;
+    else if (op.type === "del") removed++;
+  }
+  if (added === 0 && removed === 0) {
+    return { diff: "", added: 0, removed: 0 };
+  }
+
+  // Reconstruct trimmed context around the changed region
+  const ctxBeforeStart = Math.max(0, prefix - contextLines);
+  const ctxBefore = aLines.slice(ctxBeforeStart, prefix);
+  const ctxAfter = aLines.slice(
+    aLines.length - suffix,
+    Math.min(aLines.length, aLines.length - suffix + contextLines),
+  );
+
+  const oldStart = ctxBeforeStart + 1;
+  const oldCount = ctxBefore.length + aMid.length + ctxAfter.length;
+  const newStart = ctxBeforeStart + 1;
+  const newCount = ctxBefore.length + bMid.length + ctxAfter.length;
+
+  const bodyLines: string[] = [
+    ...ctxBefore.map((l) => ` ${l}`),
+    ...midOps.map((op) => (op.type === "add" ? `+${op.line}` : op.type === "del" ? `-${op.line}` : ` ${op.line}`)),
+    ...ctxAfter.map((l) => ` ${l}`),
+  ];
+
+  const diff = [
+    `diff --git a/${relPath} b/${relPath}`,
+    `--- a/${relPath}`,
+    `+++ b/${relPath}`,
+    `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`,
+    ...bodyLines,
+  ].join("\n");
+
+  return { diff, added, removed };
+}
+
+interface SnapshotRecord {
+  baseline: Map<string, string>;
+  limited: boolean;
+  createdAt: number;
+}
+
+export class WorkspaceSnapshotTracker {
+  private snapshots = new Map<string, SnapshotRecord>();
+
+  private scanWorkspaceFiles(dir: string, shallowOnly: boolean): { files: Map<string, string>; limited: boolean } {
+    const absRoot = path.resolve(dir);
+    const files = new Map<string, string>();
+    let totalBytes = 0;
+    let limited = shallowOnly;
+    const maxDepth = shallowOnly ? 0 : MAX_SNAPSHOT_DEPTH;
+
+    const walk = (currentDir: string, depth: number) => {
+      if (files.size >= MAX_SNAPSHOT_FILES || totalBytes >= MAX_SNAPSHOT_TOTAL_BYTES) {
+        limited = true;
+        return;
+      }
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(currentDir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (files.size >= MAX_SNAPSHOT_FILES || totalBytes >= MAX_SNAPSHOT_TOTAL_BYTES) {
+          limited = true;
+          return;
+        }
+        if (IGNORED_DIRS.has(entry.name)) continue;
+        if (entry.name.startsWith(".") && entry.name !== ".env.example") continue;
+        if (entry.isSymbolicLink()) continue;
+
+        const full = path.join(currentDir, entry.name);
+        if (entry.isDirectory()) {
+          if (depth < maxDepth) {
+            walk(full, depth + 1);
+          } else if (!shallowOnly) {
+            limited = true;
+          }
+          continue;
+        }
+        if (!entry.isFile()) continue;
+        const text = readTextFileIfSafe(full);
+        if (text === null) continue;
+        const rel = path.relative(absRoot, full).split(path.sep).join("/");
+        files.set(rel, text);
+        totalBytes += Buffer.byteLength(text, "utf-8");
+      }
+    };
+
+    walk(absRoot, 0);
+    return { files, limited };
+  }
+
+  ensureBaseline(dir: string): SnapshotRecord {
+    const abs = path.resolve(dir);
+    const existing = this.snapshots.get(abs);
+    if (existing) return existing;
+    const shallow = isBroadRootDir(abs);
+    const scanned = this.scanWorkspaceFiles(abs, shallow);
+    const record: SnapshotRecord = {
+      baseline: scanned.files,
+      limited: scanned.limited,
+      createdAt: Date.now(),
+    };
+    this.snapshots.set(abs, record);
+    return record;
+  }
+
+  trackFiles(dir: string, relPaths: string[]): void {
+    if (!dir || relPaths.length === 0) return;
+    const abs = path.resolve(dir);
+    const rec = this.ensureBaseline(abs);
+    for (const rel of relPaths) {
+      const cleanRel = rel.split(path.sep).join("/");
+      if (rec.baseline.has(cleanRel)) continue;
+      const safe = resolveSafeRepoPath(abs, cleanRel);
+      if (!safe) continue;
+      const text = readTextFileIfSafe(safe);
+      if (text !== null) {
+        rec.baseline.set(cleanRel, text);
+      }
+    }
+  }
+
+  resetBaseline(dir: string): SnapshotRecord {
+    const abs = path.resolve(dir);
+    this.snapshots.delete(abs);
+    return this.ensureBaseline(abs);
+  }
+
+  clear(dir: string): void {
+    this.snapshots.delete(path.resolve(dir));
+  }
+
+  inspectChanges(dir: string): CodeGitState {
+    const abs = path.resolve(dir);
+    const rec = this.ensureBaseline(abs);
+    const shallow = isBroadRootDir(abs);
+    const currentScan = this.scanWorkspaceFiles(abs, shallow);
+    const current = currentScan.files;
+
+    // Also inspect any explicitly tracked files even in shallow mode
+    for (const rel of rec.baseline.keys()) {
+      if (!current.has(rel)) {
+        const safe = resolveSafeRepoPath(abs, rel);
+        if (safe && fs.existsSync(safe)) {
+          const text = readTextFileIfSafe(safe);
+          if (text !== null) current.set(rel, text);
+        }
+      }
+    }
+
+    const allPaths = Array.from(new Set([...rec.baseline.keys(), ...current.keys()])).sort();
+    const files: CodeFileDiff[] = [];
+    const statusLines: string[] = [];
+    const diffChunks: string[] = [];
+    let totalAdded = 0;
+    let totalRemoved = 0;
+
+    for (const rel of allPaths) {
+      const hadBefore = rec.baseline.has(rel);
+      const hasNow = current.has(rel);
+      const before = rec.baseline.get(rel) ?? "";
+      const after = current.get(rel) ?? "";
+      if (hadBefore && hasNow && before === after) continue;
+
+      const status = !hadBefore ? "A" : !hasNow ? "D" : "M";
+      const d = buildUnifiedDiff(rel, before, after);
+      if (!d.diff && hadBefore && hasNow) continue;
+
+      files.push({
+        path: rel,
+        status,
+        added: d.added,
+        removed: d.removed,
+        diff: d.diff,
+      });
+      statusLines.push(`${status}  ${rel}`);
+      if (d.diff) diffChunks.push(d.diff);
+      totalAdded += d.added;
+      totalRemoved += d.removed;
+    }
+
     return {
       isGitRepo: false,
+      mode: "snapshot",
+      branch: "",
+      statusLines,
+      diff: diffChunks.join("\n\n"),
+      files,
+      totalAdded,
+      totalRemoved,
+      snapshotLimited: rec.limited || currentScan.limited,
+      canInitGit: !shallow,
+    };
+  }
+
+  discardFile(dir: string, relPath: string): { ok: boolean; error?: string } {
+    const abs = path.resolve(dir);
+    const safePath = resolveSafeRepoPath(abs, relPath);
+    if (!safePath) {
+      return { ok: false, error: "Invalid file path outside workspace root." };
+    }
+    const rec = this.ensureBaseline(abs);
+    const cleanRel = relPath.split(path.sep).join("/");
+    try {
+      if (rec.baseline.has(cleanRel)) {
+        fs.mkdirSync(path.dirname(safePath), { recursive: true });
+        fs.writeFileSync(safePath, rec.baseline.get(cleanRel)!, "utf-8");
+      } else if (fs.existsSync(safePath)) {
+        fs.rmSync(safePath, { force: true });
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+}
+
+export async function inspectWorkspaceGit(
+  dir: string,
+  snapshotTracker?: WorkspaceSnapshotTracker,
+): Promise<CodeGitState> {
+  let isInsideGit = false;
+  try {
+    const { stdout: insideOut } = await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], {
+      cwd: dir,
+      timeout: 3000,
+    });
+    isInsideGit = insideOut.trim() === "true";
+  } catch {
+    isInsideGit = false;
+  }
+
+  if (!isInsideGit) {
+    if (snapshotTracker) {
+      return snapshotTracker.inspectChanges(dir);
+    }
+    return {
+      isGitRepo: false,
+      mode: "snapshot",
       branch: "",
       statusLines: [],
       diff: "",
       files: [],
       totalAdded: 0,
       totalRemoved: 0,
+      snapshotLimited: isBroadRootDir(dir),
+      canInitGit: !isBroadRootDir(dir),
     };
   }
+
+  // Real Git repo (supports unborn HEAD before first commit!)
+  let branch = "main";
+  try {
+    const { stdout } = await execFileAsync("git", ["symbolic-ref", "--short", "HEAD"], {
+      cwd: dir,
+      timeout: 3000,
+    });
+    if (stdout.trim()) branch = stdout.trim();
+  } catch {
+    try {
+      const { stdout } = await execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+        cwd: dir,
+        timeout: 3000,
+      });
+      if (stdout.trim()) branch = stdout.trim();
+    } catch {
+      branch = "HEAD";
+    }
+  }
+
+  let statusOut = "";
+  try {
+    const res = await execFileAsync("git", ["status", "--short"], { cwd: dir, timeout: 3000 });
+    statusOut = res.stdout;
+  } catch {
+    statusOut = "";
+  }
+
+  let unstagedDiff = "";
+  try {
+    const res = await execFileAsync("git", ["diff"], {
+      cwd: dir,
+      timeout: 5000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    unstagedDiff = res.stdout;
+  } catch {
+    unstagedDiff = "";
+  }
+
+  let stagedDiff = "";
+  try {
+    const res = await execFileAsync("git", ["diff", "--cached"], {
+      cwd: dir,
+      timeout: 5000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    stagedDiff = res.stdout;
+  } catch {
+    stagedDiff = "";
+  }
+
+  const diffChunks = [unstagedDiff.trimEnd(), stagedDiff.trimEnd()].filter(Boolean);
+  const statusLines = statusOut
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter(Boolean);
+  const parsed = parseGitDiffByFile(statusLines, diffChunks.join("\n"));
+
+  // Synthesize readable +line diffs for untracked (??) text files so Review works for new files too
+  let extraAdded = 0;
+  const extraChunks: string[] = [];
+  for (const f of parsed.files) {
+    if ((f.status === "??" || f.status === "A") && !f.diff) {
+      const safe = resolveSafeRepoPath(dir, f.path);
+      if (safe) {
+        const text = readTextFileIfSafe(safe);
+        if (text !== null && text.length > 0) {
+          const synth = buildUnifiedDiff(f.path, "", text);
+          f.diff = synth.diff;
+          f.added = synth.added;
+          extraAdded += synth.added;
+          if (synth.diff) extraChunks.push(synth.diff);
+        }
+      }
+    }
+  }
+
+  const combinedDiff = [...diffChunks, ...extraChunks].join("\n\n");
+
+  return {
+    isGitRepo: true,
+    mode: "git",
+    branch,
+    statusLines,
+    diff: combinedDiff,
+    files: parsed.files,
+    totalAdded: parsed.totalAdded + extraAdded,
+    totalRemoved: parsed.totalRemoved,
+    canInitGit: false,
+  };
 }
 
 export async function discardWorkspaceFile(
   dir: string,
   relPath: string,
+  snapshotTracker?: WorkspaceSnapshotTracker,
 ): Promise<{ ok: boolean; error?: string }> {
   const safePath = resolveSafeRepoPath(dir, relPath);
   if (!safePath) {
     return { ok: false, error: "Invalid file path outside repository root." };
   }
+
+  let isInsideGit = false;
+  try {
+    const { stdout } = await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], {
+      cwd: dir,
+      timeout: 3000,
+    });
+    isInsideGit = stdout.trim() === "true";
+  } catch {
+    isInsideGit = false;
+  }
+
+  if (!isInsideGit) {
+    if (!snapshotTracker) {
+      return { ok: false, error: "Snapshot tracker unavailable for non-git folder." };
+    }
+    return snapshotTracker.discardFile(dir, relPath);
+  }
+
   try {
     await execFileAsync("git", ["checkout", "HEAD", "--", relPath], {
       cwd: dir,
@@ -239,6 +705,25 @@ export async function discardWorkspaceFile(
       ok: false,
       error: err instanceof Error ? err.message : String(err),
     };
+  }
+}
+
+export async function initWorkspaceGit(
+  dir: string,
+  snapshotTracker?: WorkspaceSnapshotTracker,
+): Promise<{ ok: boolean; error?: string }> {
+  if (!dir || !fs.existsSync(dir)) {
+    return { ok: false, error: "Workspace folder does not exist." };
+  }
+  if (isBroadRootDir(dir)) {
+    return { ok: false, error: "Refusing to run git init in home or system root directory." };
+  }
+  try {
+    await execFileAsync("git", ["init"], { cwd: dir, timeout: 5000 });
+    snapshotTracker?.clear(dir);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 

@@ -16,7 +16,9 @@ import { XaLLApiClient } from "./apiClient";
 import {
   CodeAgentRunner,
   ShellTaskRunner,
+  WorkspaceSnapshotTracker,
   discardWorkspaceFile,
+  initWorkspaceGit,
   inspectWorkspaceGit,
   listInstalledSkills,
   listRepoMarkdownArtifacts,
@@ -43,6 +45,7 @@ const apiClient = new XaLLApiClient();
 const mcpHost = new McpHost();
 const codeRunner = new CodeAgentRunner();
 const shellRunner = new ShellTaskRunner();
+const snapshotTracker = new WorkspaceSnapshotTracker();
 const skillStore = new SkillStoreClient();
 
 let mainWindow: BrowserWindow | null = null;
@@ -461,10 +464,15 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle("code:tree", (_ev, dir: string) => readDirectoryTree(dir));
   ipcMain.handle("code:read-file", (_ev, filePath: string) => readSafeFile(filePath));
-  ipcMain.handle("code:git", (_ev, dir: string) => inspectWorkspaceGit(dir));
+  ipcMain.handle("code:git", (_ev, dir: string) => inspectWorkspaceGit(dir, snapshotTracker));
   ipcMain.handle("code:discard-file", (_ev, dir: string, relPath: string) =>
-    discardWorkspaceFile(dir, relPath),
+    discardWorkspaceFile(dir, relPath, snapshotTracker),
   );
+  ipcMain.handle("code:reset-baseline", (_ev, dir: string) => {
+    snapshotTracker.resetBaseline(dir);
+    return inspectWorkspaceGit(dir, snapshotTracker);
+  });
+  ipcMain.handle("code:init-git", (_ev, dir: string) => initWorkspaceGit(dir, snapshotTracker));
 
   ipcMain.handle(
     "code:run",
@@ -481,6 +489,11 @@ function registerIpcHandlers(): void {
         worktree?: boolean;
       },
     ) => {
+      if (params.files && params.files.length > 0) {
+        snapshotTracker.trackFiles(params.dir, params.files);
+      } else {
+        snapshotTracker.ensureBaseline(params.dir);
+      }
       const runId = `run_${crypto.randomBytes(6).toString("hex")}`;
       const sender = event.sender;
       codeRunner.startRun({

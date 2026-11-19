@@ -12,6 +12,8 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  GitBranch,
+  History,
   MessageSquarePlus,
   MoreVertical,
   Play,
@@ -95,6 +97,9 @@ interface CodeOverviewPanelProps {
   onToggleAttachFile: (relPath: string) => void;
   onReadFile: (fullPath: string) => Promise<{ content: string; truncated: boolean }>;
   onDiscardFile: (relPath: string) => Promise<void>;
+  onResetBaseline: () => Promise<void>;
+  onInitGit: () => Promise<void>;
+  onPickProjectFolder: () => void;
   onRunShellCommand: (command: string) => Promise<void>;
   onStopShellCommand: (taskId: string) => Promise<void>;
   onLaunchSubagent: (prompt: string) => Promise<void>;
@@ -241,6 +246,9 @@ export function CodeOverviewPanel({
   onToggleAttachFile,
   onReadFile,
   onDiscardFile,
+  onResetBaseline,
+  onInitGit,
+  onPickProjectFolder,
   onRunShellCommand,
   onStopShellCommand,
   onLaunchSubagent,
@@ -770,14 +778,63 @@ export function CodeOverviewPanel({
         </div>
       </header>
 
-      {/* DRILL-DOWN: REVIEW (Per-file Git Diff) */}
+      {/* DRILL-DOWN: REVIEW (Git Diff or Non-Git Snapshot Diff) */}
       {view === "review" ? (
         <div key="review" className="code-inspector-body tab-stage">
-          {!gitState?.isGitRepo ? (
+          {gitState && !gitState.isGitRepo ? (
+            <div className="snapshot-mode-bar">
+              <div className="snapshot-mode-row">
+                <span className="snapshot-mode-label">
+                  <History size={13} color="var(--accent)" />
+                  <span>{t.snapshotModeBadge}</span>
+                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    style={{ fontSize: 11.5, padding: "3px 7px" }}
+                    onClick={() => void onResetBaseline()}
+                    title={t.snapshotResetBaseline}
+                  >
+                    <Check size={12} />
+                    {t.snapshotResetBaseline}
+                  </button>
+                  {gitState.canInitGit ? (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ fontSize: 11.5, padding: "3px 7px", color: "var(--accent)" }}
+                      onClick={() => void onInitGit()}
+                      title={t.snapshotInitGit}
+                    >
+                      <GitBranch size={12} />
+                      git init
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              {gitState.snapshotLimited ? (
+                <div className="snapshot-limited-note">
+                  <span>{t.snapshotLimitedHint}</span>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: 11.5, padding: "4px 9px", alignSelf: "flex-start" }}
+                    onClick={onPickProjectFolder}
+                  >
+                    <FolderOpen size={12} />
+                    {t.openFolder}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {!gitState ? (
             <div className="code-inspector-empty">{t.notGitRepo}</div>
           ) : changedCount === 0 ? (
             <div className="code-inspector-empty" style={{ color: "var(--ok)" }}>
-              {t.workingTreeClean(gitState.branch)}
+              {gitState.isGitRepo ? t.workingTreeClean(gitState.branch) : t.snapshotClean}
             </div>
           ) : (
             <>
