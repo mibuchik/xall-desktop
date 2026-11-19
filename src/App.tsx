@@ -322,8 +322,34 @@ export function App() {
     return threadArtifacts.filter((a) => a.identifier === activeArtifact.identifier);
   }, [activeArtifact, threadArtifacts]);
 
+  const isOnEmptyNewChat = Boolean(
+    activeTab === "chat" && activeThread && activeThread.messages.length === 0,
+  );
+
   const handleNewChat = useCallback(
     async (projectId: string | null = null) => {
+      // Never spawn duplicate empty chats if already in an empty new chat
+      if (activeThread && activeThread.messages.length === 0) {
+        if (projectId !== null && activeThread.projectId !== projectId) {
+          const updated = await bridge.updateThread(activeThread.id, { projectId });
+          if (updated) {
+            setThreads((prev) => prev.map((item) => (item.id === updated.id ? { ...item, projectId } : item)));
+          }
+        }
+        setActiveTab("chat");
+        return;
+      }
+
+      // Reuse an existing empty chat matching projectId if one already sits at top
+      const existingEmpty = threads.find((item) => item.messages.length === 0 && item.projectId === projectId);
+      if (existingEmpty) {
+        setActiveThreadId(existingEmpty.id);
+        setSelectedArtifactId(null);
+        setArtifactDismissed(false);
+        setActiveTab("chat");
+        return;
+      }
+
       const created = await bridge.createThread({ projectId });
       setThreads((prev) => [created, ...prev]);
       setActiveThreadId(created.id);
@@ -331,7 +357,7 @@ export function App() {
       setArtifactDismissed(false);
       setActiveTab("chat");
     },
-    [bridge],
+    [bridge, activeThread, threads],
   );
 
   // Global Ctrl+N / Cmd+N shortcut to open a new chat cleanly
@@ -458,6 +484,7 @@ export function App() {
           projects={projects}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
+          canCreateNewChat={!isOnEmptyNewChat}
           onNewChat={() => void handleNewChat(null)}
           onSelectThread={(id) => {
             setActiveThreadId(id);
@@ -484,6 +511,7 @@ export function App() {
                   project={activeProject}
                   isStreaming={Boolean(activeStreamId)}
                   activeArtifactId={activeArtifact?.id ?? null}
+                  canCreateNewChat={!isOnEmptyNewChat}
                   onNewChat={() => void handleNewChat(activeThread.projectId)}
                   onSelectArtifact={(art) => {
                     setSelectedArtifactId(art.id);

@@ -344,9 +344,16 @@ button {
   transition: background 140ms ease, border-color 140ms ease;
 }
 
-.new-chat-btn:hover {
+.new-chat-btn:hover:not(:disabled) {
   background: var(--bg-elevated);
   border-color: var(--accent-border);
+}
+
+.new-chat-btn:disabled,
+.sidebar-mini-add:disabled,
+.topbar-new-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 .new-chat-btn-left {

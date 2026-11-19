@@ -20,6 +20,7 @@ interface SidebarProps {
   projects: Project[];
   searchQuery: string;
   onSearchChange: (q: string) => void;
+  canCreateNewChat: boolean;
   onNewChat: () => void;
   onSelectThread: (id: string) => void;
   onDeleteThread: (id: string) => void;
@@ -44,6 +45,7 @@ export function Sidebar({
   projects,
   searchQuery,
   onSearchChange,
+  canCreateNewChat,
   onNewChat,
   onSelectThread,
   onDeleteThread,
@@ -83,7 +85,8 @@ export function Sidebar({
         type="button"
         className="new-chat-btn"
         onClick={onNewChat}
-        title={`${t.newChat} (Ctrl+N)`}
+        disabled={!canCreateNewChat}
+        title={canCreateNewChat ? `${t.newChat} (Ctrl+N)` : t.alreadyInNewChat}
       >
         <span className="new-chat-btn-left">
           <span className="new-chat-icon">
@@ -144,7 +147,8 @@ export function Sidebar({
           type="button"
           className="btn-ghost sidebar-mini-add"
           onClick={onNewChat}
-          title={`${t.newChat} (Ctrl+N)`}
+          disabled={!canCreateNewChat}
+          title={canCreateNewChat ? `${t.newChat} (Ctrl+N)` : t.alreadyInNewChat}
           aria-label={t.newChat}
         >
           <Plus size={13} />

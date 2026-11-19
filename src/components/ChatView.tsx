@@ -120,6 +120,7 @@ interface ChatViewProps {
   project?: Project;
   isStreaming: boolean;
   activeArtifactId: string | null;
+  canCreateNewChat: boolean;
   onNewChat: () => void;
   onSelectArtifact: (art: ArtifactItem) => void;
   onQuickStarter: (prompt: string) => void;
@@ -131,6 +132,7 @@ export function ChatView({
   project,
   isStreaming,
   activeArtifactId,
+  canCreateNewChat,
   onNewChat,
   onSelectArtifact,
   onQuickStarter,
@@ -176,7 +178,8 @@ export function ChatView({
             type="button"
             className="btn-ghost topbar-new-btn"
             onClick={onNewChat}
-            title={`${t.newChat} (Ctrl+N)`}
+            disabled={!canCreateNewChat}
+            title={canCreateNewChat ? `${t.newChat} (Ctrl+N)` : t.alreadyInNewChat}
             aria-label={t.newChat}
           >
             <Plus size={14} />

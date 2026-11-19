@@ -10,6 +10,7 @@ export interface UiStrings {
   // Sidebar
   workspaceNav: string;
   newChat: string;
+  alreadyInNewChat: string;
   tabChat: string;
   tabProjects: string;
   tabCode: string;
@@ -203,6 +204,7 @@ const RU: UiStrings = {
 
   workspaceNav: "Навигация",
   newChat: "Новый чат",
+  alreadyInNewChat: "Вы уже в новом пустом чате",
   tabChat: "Чат",
   tabProjects: "Проекты",
   tabCode: "Код",
@@ -454,6 +456,7 @@ const EN: UiStrings = {
 
   workspaceNav: "Workspace navigation",
   newChat: "New chat",
+  alreadyInNewChat: "Already in an empty new chat",
   tabChat: "Chat",
   tabProjects: "Projects",
   tabCode: "Code",
