@@ -118,11 +118,11 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
     },
   },
 
-  // Agents, delegation & skills
+  // Agents, delegation & skills (Code tab only)
   {
     id: "subagent",
     command: "subagent",
-    scopes: ["code", "chat"],
+    scopes: ["code"],
     category: "agent",
     takesArg: true,
     argHint: { ru: "<задача>", en: "<task>" },
@@ -146,7 +146,7 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
   {
     id: "skill",
     command: "skill",
-    scopes: ["code", "chat"],
+    scopes: ["code"],
     category: "agent",
     takesArg: true,
     argHint: { ru: "<имя> [задача]", en: "<name> [task]" },
@@ -405,8 +405,8 @@ export function getSlashSuggestions(params: {
   if (!input.startsWith("/")) return [];
   if (input.includes("\n")) return [];
 
-  // Dynamic `/skill <query>` autocomplete when typing skill name (single token after `/skill `)
-  const skillMatch = input.match(/^\/skill\s+([^\s]*)$/i);
+  // Dynamic `/skill <query>` autocomplete when typing skill name in Code tab
+  const skillMatch = scope === "code" ? input.match(/^\/skill\s+([^\s]*)$/i) : null;
   if (skillMatch) {
     const q = skillMatch[1].toLowerCase();
     return skills

@@ -365,7 +365,6 @@ function registerIpcHandlers(): void {
           megaThink,
           history: historySnapshot,
           project,
-          mcpHost,
           onEvent: (ev) => {
             if (ev.type === "thinking_delta" && thinkingStartedAt === null) {
               thinkingStartedAt = Date.now();

@@ -519,38 +519,8 @@ export function App() {
       }
       return true;
     }
-    if (command === "subagent") {
-      if (!args) {
-        setActiveTab("code");
-        return true;
-      }
-      const prompt =
-        lang === "ru"
-          ? `Используй встроенный инструмент \`xall__spawn_subagent\` (с \`worktree: true\`, если требуются правки файлов), делегируй следующую задачу и затем кратко синтезируй результат:\n\n${args}`
-          : `Use the built-in \`xall__spawn_subagent\` tool (with \`worktree: true\` if editing files) to delegate the following task and concisely synthesize its result:\n\n${args}`;
-      await handleSend(prompt, []);
-      return true;
-    }
-    if (command === "skill") {
-      const m = args.match(/^([^\s]+)(?:\s+([\s\S]*))?$/);
-      if (!m) {
-        setActiveTab("code");
-        return true;
-      }
-      const skillId = m[1];
-      const taskBody = (m[2] || "").trim();
-      const loaded = await bridge.readSkill(skillId, settings.workspaceDir || undefined);
-      const prompt = loaded
-        ? `[Skill: ${loaded.skill.name} (${loaded.skill.id})]\n${loaded.content.slice(0, 12_000)}\n\n${
-            taskBody ||
-            (lang === "ru"
-              ? "Следуй инструкциям этого скилла для следующей задачи."
-              : "Follow this skill's instructions for our next task.")
-          }`
-        : lang === "ru"
-          ? `Загрузи скилл \`${skillId}\` через инструмент \`xall__read_skill\` и выполни задачу:\n\n${taskBody}`
-          : `Load skill \`${skillId}\` via \`xall__read_skill\` and perform the task:\n\n${taskBody}`;
-      await handleSend(prompt, []);
+    if (command === "subagent" || command === "skill") {
+      setActiveTab("code");
       return true;
     }
 

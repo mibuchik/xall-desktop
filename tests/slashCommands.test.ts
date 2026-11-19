@@ -44,9 +44,13 @@ describe("slashCommands", () => {
     const chatAll = getSlashSuggestions({ input: "/", scope: "chat", language: "ru", skills: SAMPLE_SKILLS });
 
     expect(codeAll.some((c) => c.displayCommand === "/terminal")).toBe(true);
+    expect(codeAll.some((c) => c.displayCommand === "/subagent")).toBe(true);
+    expect(codeAll.some((c) => c.displayCommand === "/skill")).toBe(true);
     expect(codeAll.some((c) => c.displayCommand === "/new")).toBe(false);
     expect(chatAll.some((c) => c.displayCommand === "/new")).toBe(true);
     expect(chatAll.some((c) => c.displayCommand === "/terminal")).toBe(false);
+    expect(chatAll.some((c) => c.displayCommand === "/subagent")).toBe(false);
+    expect(chatAll.some((c) => c.displayCommand === "/skill")).toBe(false);
 
     const revMatches = getSlashSuggestions({ input: "/rev", scope: "code", language: "en", skills: SAMPLE_SKILLS });
     expect(revMatches[0]?.displayCommand).toBe("/review");
@@ -57,7 +61,7 @@ describe("slashCommands", () => {
     ).toEqual([]);
   });
 
-  it("dynamically suggests installed skills after `/skill `", () => {
+  it("dynamically suggests installed skills after `/skill ` in code scope only", () => {
     const allSkills = getSlashSuggestions({
       input: "/skill ",
       scope: "code",
@@ -69,15 +73,25 @@ describe("slashCommands", () => {
       "/skill diagnosing-bugs",
     ]);
 
-    const filtered = getSlashSuggestions({
+    const filteredCode = getSlashSuggestions({
       input: "/skill diag",
-      scope: "chat",
+      scope: "code",
       language: "en",
       skills: SAMPLE_SKILLS,
     });
-    expect(filtered).toHaveLength(1);
-    expect(filtered[0].insertText).toBe("/skill diagnosing-bugs ");
-    expect(filtered[0].badge).toBe("repo");
+    expect(filteredCode).toHaveLength(1);
+    expect(filteredCode[0].insertText).toBe("/skill diagnosing-bugs ");
+    expect(filteredCode[0].badge).toBe("repo");
+
+    // Chat scope keeps tools/skills out of pure chat
+    expect(
+      getSlashSuggestions({
+        input: "/skill diag",
+        scope: "chat",
+        language: "en",
+        skills: SAMPLE_SKILLS,
+      }),
+    ).toEqual([]);
   });
 
   it("builds workflow prompts and localized help text", () => {
