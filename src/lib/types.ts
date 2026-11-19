@@ -119,6 +119,7 @@ export interface AppSettings {
   defaultEffort: EffortLevel;
   megaThink: boolean;
   workspaceDir: string;
+  recentWorkspaces: string[];
   theme: AppTheme;
   language: AppLanguage;
 }
@@ -157,11 +158,22 @@ export interface CodeFileNode {
   children?: CodeFileNode[];
 }
 
+export interface CodeFileDiff {
+  path: string;
+  status: string;
+  added: number;
+  removed: number;
+  diff: string;
+}
+
 export interface CodeGitState {
   isGitRepo: boolean;
   branch: string;
   statusLines: string[];
   diff: string;
+  files: CodeFileDiff[];
+  totalAdded: number;
+  totalRemoved: number;
 }
 
 export interface CodeRunEvent {
@@ -213,12 +225,16 @@ export interface XaLLDesktopBridge {
   getWorkspaceTree(dir: string): Promise<CodeFileNode[]>;
   readWorkspaceFile(filePath: string): Promise<{ content: string; truncated: boolean }>;
   getWorkspaceGit(dir: string): Promise<CodeGitState>;
+  discardWorkspaceFile(dir: string, relPath: string): Promise<{ ok: boolean; error?: string }>;
   runCodeAgent(params: {
     dir: string;
     prompt: string;
     modelSpec: string;
     effort: EffortLevel;
     megaThink: boolean;
+    files?: string[];
+    continueSession?: boolean;
+    worktree?: boolean;
   }): Promise<{ runId: string }>;
   stopCodeAgent(runId: string): Promise<void>;
   onCodeRunEvent(cb: (ev: CodeRunEvent) => void): () => void;

@@ -44,6 +44,7 @@ export function App() {
     defaultEffort: "high",
     megaThink: false,
     workspaceDir: "",
+    recentWorkspaces: [],
     theme: "warm-charcoal",
     language: "ru",
   });
@@ -536,7 +537,15 @@ export function App() {
           ) : null}
 
           {activeTab === "code" ? (
-            <CodeWorkspace t={t} bridge={bridge} initialDir={settings.workspaceDir} />
+            <CodeWorkspace
+              t={t}
+              bridge={bridge}
+              initialDir={settings.workspaceDir}
+              recentDirs={settings.recentWorkspaces || []}
+              onWorkspaceDirChanged={(dir) => {
+                void bridge.saveSettings({ workspaceDir: dir }).then(setSettings);
+              }}
+            />
           ) : null}
         </main>
       </div>

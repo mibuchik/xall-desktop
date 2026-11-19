@@ -108,6 +108,7 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     defaultEffort: "high",
     megaThink: false,
     workspaceDir: "~/projects/xall-desktop",
+    recentWorkspaces: ["~/projects/xall-desktop", "~/projects/xall-api", "~/projects/xall-ai"],
     theme: "warm-charcoal",
     language: "ru",
   };
@@ -249,11 +250,7 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     { name: "package.json", path: "/demo/package.json", relPath: "package.json", isDir: false },
   ];
 
-  const demoGit: CodeGitState = {
-    isGitRepo: true,
-    branch: "main",
-    statusLines: ["M  electron/apiClient.ts", "A  src/components/ArtifactPane.tsx"],
-    diff: `diff --git a/electron/apiClient.ts b/electron/apiClient.ts
+  const apiDiff = `diff --git a/electron/apiClient.ts b/electron/apiClient.ts
 @@ -174,6 +174,8 @@
    const body = {
      model,
@@ -261,7 +258,26 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
 +    mega_think: megaThink,
 +    stream: true,
      messages: anthMessages,
-   };`,
+   };`;
+
+  const paneDiff = `diff --git a/src/components/ArtifactPane.tsx b/src/components/ArtifactPane.tsx
+@@ -34,4 +34,5 @@
+-  const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
++  const url = URL.createObjectURL(
++    new Blob([html], { type: "text/html;charset=utf-8" }),
++  );`;
+
+  const demoGit: CodeGitState = {
+    isGitRepo: true,
+    branch: "main",
+    statusLines: ["M  electron/apiClient.ts", "M  src/components/ArtifactPane.tsx"],
+    diff: `${apiDiff}\n${paneDiff}`,
+    files: [
+      { path: "electron/apiClient.ts", status: "M", added: 2, removed: 0, diff: apiDiff },
+      { path: "src/components/ArtifactPane.tsx", status: "M", added: 3, removed: 1, diff: paneDiff },
+    ],
+    totalAdded: 5,
+    totalRemoved: 1,
   };
 
   return {
@@ -417,6 +433,9 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     },
     async getWorkspaceGit() {
       return demoGit;
+    },
+    async discardWorkspaceFile() {
+      return { ok: true };
     },
     async runCodeAgent({ prompt }) {
       const runId = `run_${Date.now()}`;

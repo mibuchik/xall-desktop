@@ -115,6 +115,30 @@ export interface UiStrings {
   runCodeAgent: string;
   stoppedByUser: string;
   processExited: (code: number) => string;
+  codeRecentRepos: string;
+  codeToggleInspector: string;
+  codeChangesTab: string;
+  codeFilesTab: string;
+  codeAllChanges: string;
+  codeFilterFiles: string;
+  codeAttachContext: string;
+  codeDiscardFile: string;
+  codeConfirmDiscard: string;
+  codeCancel: string;
+  codeContinueSession: string;
+  codeContinueHint: string;
+  codeWorktree: string;
+  codeWorktreeHint: string;
+  codeClearHistory: string;
+  codeRerun: string;
+  codeDoneBadge: string;
+  codeFailedBadge: string;
+  codeHeroTitle: string;
+  codeHeroSubtitle: string;
+  codeStarters: Array<{ title: string; desc: string; prompt: string }>;
+  codeCopyDiff: string;
+  codeOpenFile: string;
+  codeNoDiffForFile: string;
 
   // Settings dialog
   settingsTitle: string;
@@ -319,11 +343,56 @@ const RU: UiStrings = {
   running: "Работает",
   idle: "Ожидает",
   codeConsoleReady: "Готов к работе. Выберите репозиторий и запустите задачу через XaLL Code с живым просмотром Git Diff.\n",
-  codePromptPlaceholder: "Опишите задачу для XaLL Code в этом репозитории...",
-  stopAgent: "Остановить агента",
-  runCodeAgent: "Запустить XaLL Code",
+  codePromptPlaceholder: "Поставьте задачу XaLL Code... (Enter — запустить, Shift+Enter — новая строка)",
+  stopAgent: "Остановить",
+  runCodeAgent: "Запустить",
   stoppedByUser: "\n[остановлено пользователем]\n",
   processExited: (code) => `\n[процесс завершился с кодом ${code}]\n`,
+  codeRecentRepos: "Выбор репозитория",
+  codeToggleInspector: "Показать или скрыть инспектор",
+  codeChangesTab: "Изменения",
+  codeFilesTab: "Файлы",
+  codeAllChanges: "Все изменения",
+  codeFilterFiles: "Поиск файлов...",
+  codeAttachContext: "Добавить в контекст задачи",
+  codeDiscardFile: "Откатить",
+  codeConfirmDiscard: "Откатить файл?",
+  codeCancel: "Отмена",
+  codeContinueSession: "Продолжить",
+  codeContinueHint: "Продолжить предыдущую сессию XaLL Code (--continue)",
+  codeWorktree: "Worktree",
+  codeWorktreeHint: "Изолировать изменения в отдельном Git worktree (--worktree)",
+  codeClearHistory: "Очистить ленту",
+  codeRerun: "Повторить",
+  codeDoneBadge: "Готово",
+  codeFailedBadge: "Ошибка",
+  codeHeroTitle: "Агентская разработка в локальном репозитории",
+  codeHeroSubtitle: "Ставьте задачи XaLL Code, прикрепляйте нужные @файлы из инспектора справа и сразу проверяйте каждый изменённый файл в Git Diff.",
+  codeStarters: [
+    {
+      title: "Разобрать архитектуру",
+      desc: "Быстро понять структуру модулей, точки входа и связи в репозитории.",
+      prompt: "Изучи структуру этого репозитория и кратко распиши архитектуру, ключевые файлы и поток данных.",
+    },
+    {
+      title: "Проверить текущие изменения",
+      desc: "Аудит git diff на баги, краевые случаи, гонки и забытые проверки.",
+      prompt: "Проверь текущий git diff в репозитории на баги, регрессии и краевые случаи. Предложи конкретные правки.",
+    },
+    {
+      title: "Написать или починить тесты",
+      desc: "Запустить тестовый раннер и добавить покрытие для ключевой логики.",
+      prompt: "Найди тестовый раннер в проекте, запусти тесты и добавь недостающие unit-тесты на краевые случаи.",
+    },
+    {
+      title: "Безопасный рефакторинг",
+      desc: "Упростить сложные функции без изменения внешнего поведения.",
+      prompt: "Найди самые перегруженные модули в проекте и предложи минимальный безопасный рефакторинг с проверкой сборки.",
+    },
+  ],
+  codeCopyDiff: "Копировать diff",
+  codeOpenFile: "Открыть файл",
+  codeNoDiffForFile: "Для этого файла нет текстового diff (новый неотслеживаемый или бинарный файл).",
 
   settingsTitle: "Настройки XaLL Desktop",
   tabAppearance: "Внешний вид",
@@ -525,11 +594,56 @@ const EN: UiStrings = {
   running: "Running",
   idle: "Idle",
   codeConsoleReady: "Ready. Select a local repository and run XaLL Code tasks with live diff inspection.\n",
-  codePromptPlaceholder: "Describe a coding task for XaLL Code in this repo...",
-  stopAgent: "Stop agent",
-  runCodeAgent: "Run XaLL Code",
+  codePromptPlaceholder: "Assign a coding task to XaLL Code... (Enter to run, Shift+Enter for newline)",
+  stopAgent: "Stop",
+  runCodeAgent: "Run",
   stoppedByUser: "\n[stopped by user]\n",
   processExited: (code) => `\n[process exited with code ${code}]\n`,
+  codeRecentRepos: "Switch repository",
+  codeToggleInspector: "Toggle inspector panel",
+  codeChangesTab: "Changes",
+  codeFilesTab: "Files",
+  codeAllChanges: "All changes",
+  codeFilterFiles: "Filter files...",
+  codeAttachContext: "Attach file to task context",
+  codeDiscardFile: "Discard",
+  codeConfirmDiscard: "Discard changes?",
+  codeCancel: "Cancel",
+  codeContinueSession: "Continue",
+  codeContinueHint: "Continue the previous XaLL Code session (--continue)",
+  codeWorktree: "Worktree",
+  codeWorktreeHint: "Run isolated in a new Git worktree (--worktree)",
+  codeClearHistory: "Clear runs",
+  codeRerun: "Rerun",
+  codeDoneBadge: "Done",
+  codeFailedBadge: "Failed",
+  codeHeroTitle: "Agentic coding inside your local repository",
+  codeHeroSubtitle: "Delegate tasks to XaLL Code, attach @files from the inspector on the right, and review every per-file Git diff live.",
+  codeStarters: [
+    {
+      title: "Map repository architecture",
+      desc: "Inspect modules, entry points, and IPC/API boundaries quickly.",
+      prompt: "Analyze this repository structure and summarize its architecture, key modules, and data flow.",
+    },
+    {
+      title: "Review current git diff",
+      desc: "Audit uncommitted changes for bugs, edge cases, and regressions.",
+      prompt: "Review the current git diff for bugs, regressions, and edge cases, and propose minimal fixes.",
+    },
+    {
+      title: "Run & expand tests",
+      desc: "Execute the test suite and add targeted edge-case coverage.",
+      prompt: "Detect the project test runner, run the test suite, and add missing unit tests for edge cases.",
+    },
+    {
+      title: "Safe refactor pass",
+      desc: "Simplify complex functions while verifying build and tests stay green.",
+      prompt: "Identify the most complex module and perform a minimal safe refactor while keeping build and tests green.",
+    },
+  ],
+  codeCopyDiff: "Copy diff",
+  codeOpenFile: "Open file",
+  codeNoDiffForFile: "No text diff available for this file (untracked or binary).",
 
   settingsTitle: "XaLL Desktop Settings",
   tabAppearance: "Appearance",

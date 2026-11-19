@@ -37,6 +37,7 @@ export function defaultSettings(): AppSettings {
     defaultEffort: "high",
     megaThink: false,
     workspaceDir: os.homedir(),
+    recentWorkspaces: [],
     theme: "warm-charcoal",
     language: "ru",
   };
@@ -87,7 +88,12 @@ export class DesktopStore {
   }
 
   updateSettings(patch: Partial<AppSettings>): AppSettings {
-    this.data.settings = { ...this.data.settings, ...patch };
+    const next = { ...this.data.settings, ...patch };
+    if (patch.workspaceDir) {
+      const prev = Array.isArray(next.recentWorkspaces) ? next.recentWorkspaces : [];
+      next.recentWorkspaces = [patch.workspaceDir, ...prev.filter((d) => d !== patch.workspaceDir)].slice(0, 8);
+    }
+    this.data.settings = next;
     this.persist();
     return this.getSettings();
   }

@@ -11,7 +11,13 @@ import type {
   McpServerConfig,
 } from "../src/lib/types";
 import { XaLLApiClient } from "./apiClient";
-import { CodeAgentRunner, inspectWorkspaceGit, readDirectoryTree, readSafeFile } from "./codeRunner";
+import {
+  CodeAgentRunner,
+  discardWorkspaceFile,
+  inspectWorkspaceGit,
+  readDirectoryTree,
+  readSafeFile,
+} from "./codeRunner";
 import { McpHost } from "./mcpHost";
 import { DesktopStore } from "./store";
 
@@ -447,12 +453,24 @@ function registerIpcHandlers(): void {
   ipcMain.handle("code:tree", (_ev, dir: string) => readDirectoryTree(dir));
   ipcMain.handle("code:read-file", (_ev, filePath: string) => readSafeFile(filePath));
   ipcMain.handle("code:git", (_ev, dir: string) => inspectWorkspaceGit(dir));
+  ipcMain.handle("code:discard-file", (_ev, dir: string, relPath: string) =>
+    discardWorkspaceFile(dir, relPath),
+  );
 
   ipcMain.handle(
     "code:run",
     (
       event,
-      params: { dir: string; prompt: string; modelSpec: string; effort: EffortLevel; megaThink: boolean },
+      params: {
+        dir: string;
+        prompt: string;
+        modelSpec: string;
+        effort: EffortLevel;
+        megaThink: boolean;
+        files?: string[];
+        continueSession?: boolean;
+        worktree?: boolean;
+      },
     ) => {
       const runId = `run_${crypto.randomBytes(6).toString("hex")}`;
       const sender = event.sender;
