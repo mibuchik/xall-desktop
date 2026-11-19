@@ -224,8 +224,14 @@ function registerIpcHandlers(): void {
       store.createThread();
       threads = store.listThreads();
     }
+    let codeSessions = store.listCodeSessions();
+    if (codeSessions.length === 0) {
+      store.createCodeSession();
+      codeSessions = store.listCodeSessions();
+    }
     return {
       threads,
+      codeSessions,
       projects: store.listProjects(),
       settings: store.getSettings(),
       isQuickMode: isQuick,
@@ -243,6 +249,12 @@ function registerIpcHandlers(): void {
   );
   ipcMain.handle("thread:update", (_ev, threadId: string, patch) => store.updateThread(threadId, patch));
   ipcMain.handle("thread:delete", (_ev, threadId: string) => store.deleteThread(threadId));
+
+  ipcMain.handle("code-session:create", (_ev, opts) => store.createCodeSession(opts));
+  ipcMain.handle("code-session:update", (_ev, sessionId: string, patch) =>
+    store.updateCodeSession(sessionId, patch),
+  );
+  ipcMain.handle("code-session:delete", (_ev, sessionId: string) => store.deleteCodeSession(sessionId));
 
   ipcMain.handle("project:create", (_ev, input: { name: string; description: string; systemPrompt: string }) =>
     store.createProject(input),
@@ -497,6 +509,7 @@ function registerIpcHandlers(): void {
         effort: EffortLevel;
         megaThink: boolean;
         files?: string[];
+        sessionId?: string;
         continueSession?: boolean;
         worktree?: boolean;
       },

@@ -10,7 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { UiStrings } from "../lib/i18n";
-import type { ApiHealth, ChatThread, NavTab, Project } from "../lib/types";
+import type { ApiHealth, ChatThread, CodeSession, NavTab, Project } from "../lib/types";
 
 interface SidebarProps {
   t: UiStrings;
@@ -18,13 +18,19 @@ interface SidebarProps {
   onSelectTab: (tab: NavTab) => void;
   threads: ChatThread[];
   activeThreadId: string | null;
+  codeSessions: CodeSession[];
+  activeCodeSessionId: string | null;
   projects: Project[];
   searchQuery: string;
   onSearchChange: (q: string) => void;
   canCreateNewChat: boolean;
+  canCreateNewCodeChat: boolean;
   onNewChat: () => void;
+  onNewCodeChat: () => void;
   onSelectThread: (id: string) => void;
   onDeleteThread: (id: string) => void;
+  onSelectCodeSession: (id: string) => void;
+  onDeleteCodeSession: (id: string) => void;
   health: ApiHealth | null;
   onRefreshHealth: () => void;
   onOpenSettings: () => void;
@@ -37,24 +43,38 @@ function shortModelLabel(model: string): string {
   return "LeM";
 }
 
+function shortFolderLabel(dir: string): string {
+  const clean = dir.replace(/\/+$/, "");
+  if (!clean) return "";
+  const parts = clean.split("/");
+  return parts[parts.length - 1] || clean;
+}
+
 export function Sidebar({
   t,
   activeTab,
   onSelectTab,
   threads,
   activeThreadId,
+  codeSessions,
+  activeCodeSessionId,
   projects,
   searchQuery,
   onSearchChange,
   canCreateNewChat,
+  canCreateNewCodeChat,
   onNewChat,
+  onNewCodeChat,
   onSelectThread,
   onDeleteThread,
+  onSelectCodeSession,
+  onDeleteCodeSession,
   health,
   onRefreshHealth,
   onOpenSettings,
   mcpCount,
 }: SidebarProps) {
+  const isCodeMode = activeTab === "code";
   const projectMap = new Map(projects.map((p) => [p.id, p.name]));
   const query = searchQuery.trim().toLowerCase();
   const visibleThreads = query
@@ -63,6 +83,20 @@ export function Sidebar({
         return displayTitle.toLowerCase().includes(query);
       })
     : threads;
+  const visibleCodeSessions = query
+    ? codeSessions.filter((item) => {
+        const displayTitle = item.title === "New code chat" ? t.newCodeChat : item.title;
+        const folder = shortFolderLabel(item.workspaceDir);
+        return (
+          displayTitle.toLowerCase().includes(query) || folder.toLowerCase().includes(query)
+        );
+      })
+    : codeSessions;
+
+  const canCreate = isCodeMode ? canCreateNewCodeChat : canCreateNewChat;
+  const primaryNewLabel = isCodeMode ? t.newCodeChat : t.newChat;
+  const primaryAlreadyHint = isCodeMode ? t.alreadyInNewCodeChat : t.alreadyInNewChat;
+  const handlePrimaryNew = isCodeMode ? onNewCodeChat : onNewChat;
 
   const dotClass = !health
     ? "warn"
@@ -85,15 +119,15 @@ export function Sidebar({
       <button
         type="button"
         className="new-chat-btn"
-        onClick={onNewChat}
-        disabled={!canCreateNewChat}
-        title={canCreateNewChat ? `${t.newChat} (Ctrl+N)` : t.alreadyInNewChat}
+        onClick={handlePrimaryNew}
+        disabled={!canCreate}
+        title={canCreate ? `${primaryNewLabel} (Ctrl+N)` : primaryAlreadyHint}
       >
         <span className="new-chat-btn-left">
           <span className="new-chat-icon">
             <Plus size={15} strokeWidth={2.4} />
           </span>
-          <span>{t.newChat}</span>
+          <span>{primaryNewLabel}</span>
         </span>
         <kbd className="kbd-hint">Ctrl+N</kbd>
       </button>
@@ -147,27 +181,82 @@ export function Sidebar({
           type="search"
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
-          placeholder={t.filterChats}
-          aria-label={t.filterChats}
+          placeholder={isCodeMode ? t.filterCodeChats : t.filterChats}
+          aria-label={isCodeMode ? t.filterCodeChats : t.filterChats}
         />
       </div>
 
       <div className="sidebar-section-row">
-        <span className="sidebar-section-label">{t.recentChats}</span>
+        <span className="sidebar-section-label">
+          {isCodeMode ? t.recentCodeChats : t.recentChats}
+        </span>
         <button
           type="button"
           className="btn-ghost sidebar-mini-add"
-          onClick={onNewChat}
-          disabled={!canCreateNewChat}
-          title={canCreateNewChat ? `${t.newChat} (Ctrl+N)` : t.alreadyInNewChat}
-          aria-label={t.newChat}
+          onClick={handlePrimaryNew}
+          disabled={!canCreate}
+          title={canCreate ? `${primaryNewLabel} (Ctrl+N)` : primaryAlreadyHint}
+          aria-label={primaryNewLabel}
         >
           <Plus size={13} />
         </button>
       </div>
 
       <div className="thread-list scroller">
-        {visibleThreads.length === 0 ? (
+        {isCodeMode ? (
+          visibleCodeSessions.length === 0 ? (
+            <div style={{ padding: "12px 8px", fontSize: 12, color: "var(--text-muted)" }}>
+              {t.noMatchingCodeChats}
+            </div>
+          ) : (
+            visibleCodeSessions.map((item) => {
+              const folder = shortFolderLabel(item.workspaceDir);
+              const displayTitle = item.title === "New code chat" ? t.newCodeChat : item.title;
+              const isRunning = item.runs.some((r) => r.status === "running");
+              return (
+                <div
+                  key={item.id}
+                  className={`thread-item ${item.id === activeCodeSessionId ? "active" : ""}`}
+                >
+                  <button
+                    type="button"
+                    className="thread-item-main"
+                    style={{ border: 0, background: "transparent", textAlign: "left", padding: 0 }}
+                    onClick={() => {
+                      onSelectTab("code");
+                      onSelectCodeSession(item.id);
+                    }}
+                  >
+                    <span className="thread-title" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      {isRunning ? <span className="health-dot warn pulse-dot" /> : null}
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{displayTitle}</span>
+                    </span>
+                    <span className="thread-meta">
+                      <span>{shortModelLabel(item.modelSpec)}</span>
+                      <span>·</span>
+                      <span>{t.effortLabels[item.effort] || item.effort.replace("_", " ")}</span>
+                      {folder ? (
+                        <>
+                          <span>·</span>
+                          <span style={{ color: "var(--accent)" }}>{folder}</span>
+                        </>
+                      ) : null}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="thread-delete"
+                    aria-label={`${t.deleteCodeChat}: ${displayTitle}`}
+                    title={t.deleteCodeChat}
+                    onClick={() => onDeleteCodeSession(item.id)}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              );
+            })
+          )
+        ) : visibleThreads.length === 0 ? (
           <div style={{ padding: "12px 8px", fontSize: 12, color: "var(--text-muted)" }}>
             {t.noMatchingChats}
           </div>

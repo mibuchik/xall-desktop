@@ -89,4 +89,63 @@ describe("DesktopStore", () => {
     const migrated = new DesktopStore(legacyFile);
     expect(migrated.getSettings().workspaceDir).toBe("");
   });
+
+  it("persists CodeSession chat history, xallSessionId, and sanitizes stale running entries on reload", () => {
+    const store = makeTempStore();
+    const sess = store.createCodeSession({ workspaceDir: "/tmp/proj-a", title: "Fix auth bug" });
+    expect(sess.title).toBe("Fix auth bug");
+    expect(sess.workspaceDir).toBe("/tmp/proj-a");
+
+    store.updateCodeSession(sess.id, {
+      xallSessionId: "ses_xyz789",
+      runs: [
+        {
+          id: "run_1",
+          prompt: "Check auth",
+          modelSpec: "xall-turbo/xallmi-lem:latest",
+          effort: "high",
+          megaThink: false,
+          continueSession: false,
+          worktree: false,
+          files: [],
+          answer: "Done",
+          thinking: [],
+          thinkingMs: 0,
+          tools: [],
+          output: "",
+          status: "done",
+          exitCode: 0,
+          startedAt: 1000,
+          finishedAt: 2000,
+        },
+        {
+          id: "run_stale",
+          prompt: "Interrupted run",
+          modelSpec: "xall-turbo/xallmi-lem:latest",
+          effort: "high",
+          megaThink: false,
+          continueSession: true,
+          worktree: false,
+          files: [],
+          answer: "",
+          thinking: [],
+          thinkingMs: 0,
+          tools: [],
+          output: "",
+          status: "running",
+          startedAt: 3000,
+        },
+      ],
+    });
+
+    const reloaded = new DesktopStore(store.filePath);
+    const loaded = reloaded.getCodeSession(sess.id);
+    expect(loaded?.xallSessionId).toBe("ses_xyz789");
+    expect(loaded?.runs).toHaveLength(2);
+    expect(loaded?.runs[0].status).toBe("done");
+    expect(loaded?.runs[1].status).toBe("error");
+
+    expect(reloaded.deleteCodeSession(sess.id)).toBe(true);
+    expect(reloaded.listCodeSessions()).toHaveLength(0);
+  });
 });

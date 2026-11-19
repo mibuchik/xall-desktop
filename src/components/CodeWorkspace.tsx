@@ -36,7 +36,8 @@ import type {
   AppLanguage,
   CodeFileNode,
   CodeGitState,
-  CodeRunToolStep,
+  CodeRunRecord,
+  CodeSession,
   EffortLevel,
   McpServerStatus,
   SideQuestionRecord,
@@ -59,42 +60,25 @@ interface CodeWorkspaceProps {
   t: UiStrings;
   language: AppLanguage;
   bridge: XaLLDesktopBridge;
+  session: CodeSession;
   initialDir: string;
   recentDirs: string[];
   mcpServers: McpServerStatus[];
   defaultModel: string;
   demoSlashOpen?: boolean;
+  onMutateSession: (
+    sessionId: string,
+    updater: (prev: CodeSession) => CodeSession,
+    persist?: boolean,
+  ) => void;
+  onRegisterRunOwner: (runId: string, sessionId: string) => void;
   onOpenSettings: () => void;
   onOpenMcpSettings: () => void;
   onOpenStore: () => void;
   onWorkspaceDirChanged: (dir: string) => void;
 }
 
-interface AgentRunRecord {
-  id: string;
-  prompt: string;
-  modelSpec: string;
-  effort: EffortLevel;
-  megaThink: boolean;
-  continueSession: boolean;
-  worktree: boolean;
-  files: string[];
-  /** Clean final Markdown answer from the agent */
-  answer: string;
-  /** Structured thinking steps emitted by xall --format json */
-  thinking: string[];
-  thinkingMs: number;
-  /** Structured tool calls executed during the run */
-  tools: CodeRunToolStep[];
-  /** Explicit error message if the run failed */
-  errorText?: string;
-  /** Raw stdout/stderr log fallback */
-  output: string;
-  status: "running" | "done" | "error";
-  exitCode?: number;
-  startedAt: number;
-  finishedAt?: number;
-}
+type AgentRunRecord = CodeRunRecord;
 
 const CODE_MODELS: Array<SelectOption<string>> = [
   { value: "xall-turbo/xallmi-lem:latest", label: "XaLLmi LeM (9B)", description: "xall-turbo · быстрый агент" },
@@ -399,11 +383,14 @@ export function CodeWorkspace({
   t,
   language,
   bridge,
+  session,
   initialDir,
   recentDirs,
   mcpServers,
   defaultModel,
   demoSlashOpen,
+  onMutateSession,
+  onRegisterRunOwner,
   onOpenSettings,
   onOpenMcpSettings,
   onOpenStore,
@@ -411,7 +398,7 @@ export function CodeWorkspace({
 }: CodeWorkspaceProps) {
   const urlParams = useMemo(() => new URLSearchParams(window.location.search), []);
 
-  const [dir, setDir] = useState(initialDir);
+  const [dir, setDir] = useState(session.workspaceDir || initialDir);
   const [tree, setTree] = useState<CodeFileNode[]>([]);
   const [gitState, setGitState] = useState<CodeGitState | null>(null);
   const [sideQuestions, setSideQuestions] = useState<SideQuestionRecord[]>([]);
@@ -443,50 +430,89 @@ export function CodeWorkspace({
   const [attachedFiles, setAttachedFiles] = useState<string[]>(() =>
     urlParams.get("codeRunDemo") === "1" ? ["electron/apiClient.ts"] : [],
   );
-  const [modelSpec, setModelSpec] = useState(CODE_MODELS[0].value);
-  const [effort, setEffort] = useState<EffortLevel>("high");
-  const [megaThink, setMegaThink] = useState(false);
   const [continueSession, setContinueSession] = useState(false);
-  const [worktree, setWorktree] = useState(false);
-  const [activeRunId, setActiveRunId] = useState<string | null>(null);
 
-  const [runs, setRuns] = useState<AgentRunRecord[]>(() =>
-    urlParams.get("codeRunDemo") === "1"
-      ? [
-          {
-            id: "demo_run_1",
-            prompt: "Проверь текущий git diff в electron/apiClient.ts и ArtifactPane.tsx на краевые случаи.",
-            modelSpec: "xall-turbo/xallmi-lem:latest",
-            effort: "over_ultra",
-            megaThink: true,
-            continueSession: false,
-            worktree: false,
-            files: ["electron/apiClient.ts"],
-            thinking: [
-              "Сначала проверю streaming headers и корректную очистку AbortController в electron/apiClient.ts, затем проверю UTF-8 charset у Blob в ArtifactPane.tsx.",
-            ],
-            thinkingMs: 1840,
-            tools: [
-              {
-                id: "demo_tool_1",
-                tool: "read",
-                title: "read",
-                status: "completed",
-                input: { path: "electron/apiClient.ts" },
-                output: "Read file electron/apiClient.ts, lines 1-92\n...",
-                durationMs: 42,
-              },
-            ],
-            answer:
-              "Проверил изменения в **`electron/apiClient.ts`** и **`src/components/ArtifactPane.tsx`**:\n\n- **`electron/apiClient.ts`** — флаги `mega_think` и `stream` пробрасываются чисто, `AbortController` корректно освобождает соединение при отмене.\n- **`ArtifactPane.tsx`** — MIME-тип `Blob` содержит `charset=utf-8`, кракозябры в кириллице исключены.\n\nРегрессий не обнаружено, все unit-тесты зелёные.",
-            output: "",
-            status: "done",
-            exitCode: 0,
-            startedAt: Date.now() - 4200,
-            finishedAt: Date.now() - 1000,
-          },
-        ]
-      : [],
+  const runs = session.runs;
+  const modelSpec = session.modelSpec;
+  const effort = session.effort;
+  const megaThink = session.megaThink;
+  const worktree = session.worktree;
+  const activeRunId = useMemo(
+    () => runs.find((r) => r.status === "running")?.id ?? null,
+    [runs],
+  );
+
+  useEffect(() => {
+    setDir(session.workspaceDir || initialDir);
+    setAttachedFiles(urlParams.get("codeRunDemo") === "1" ? ["electron/apiClient.ts"] : []);
+  }, [session.id, session.workspaceDir, initialDir, urlParams]);
+
+  const setModelSpec = useCallback(
+    (next: string | ((cur: string) => string)) => {
+      onMutateSession(
+        session.id,
+        (prev) => ({
+          ...prev,
+          modelSpec: typeof next === "function" ? next(prev.modelSpec) : next,
+        }),
+        true,
+      );
+    },
+    [onMutateSession, session.id],
+  );
+
+  const setEffort = useCallback(
+    (next: EffortLevel) => {
+      onMutateSession(session.id, (prev) => ({ ...prev, effort: next }), true);
+    },
+    [onMutateSession, session.id],
+  );
+
+  const setMegaThink = useCallback(
+    (next: boolean | ((cur: boolean) => boolean)) => {
+      onMutateSession(
+        session.id,
+        (prev) => ({
+          ...prev,
+          megaThink: typeof next === "function" ? next(prev.megaThink) : next,
+        }),
+        true,
+      );
+    },
+    [onMutateSession, session.id],
+  );
+
+  const setWorktree = useCallback(
+    (next: boolean | ((cur: boolean) => boolean)) => {
+      onMutateSession(
+        session.id,
+        (prev) => ({
+          ...prev,
+          worktree: typeof next === "function" ? next(prev.worktree) : next,
+        }),
+        true,
+      );
+    },
+    [onMutateSession, session.id],
+  );
+
+  const setRuns = useCallback(
+    (next: AgentRunRecord[] | ((cur: AgentRunRecord[]) => AgentRunRecord[])) => {
+      onMutateSession(
+        session.id,
+        (prev) => {
+          const nextRuns = typeof next === "function" ? next(prev.runs) : next;
+          return {
+            ...prev,
+            runs: nextRuns,
+            xallSessionId: nextRuns.length === 0 ? undefined : prev.xallSessionId,
+            updatedAt: Date.now(),
+          };
+        },
+        true,
+      );
+    },
+    [onMutateSession, session.id],
   );
 
   const [subagents, setSubagents] = useState<SubagentRunSummary[]>(() =>
@@ -599,59 +625,9 @@ export function CodeWorkspace({
     timelineEndRef.current?.scrollIntoView({ behavior: "auto" });
   }, [runs.length]);
 
-  // Listen to XaLL Code agent events (handles BOTH main timeline runs and parallel subagents!)
+  // Listen to XaLL Code events for subagents and workspace diff refresh (main session runs are owned by App.tsx)
   useEffect(() => {
     return bridge.onCodeRunEvent((ev) => {
-      setRuns((prev) =>
-        prev.map((r) => {
-          if (r.id !== ev.runId) return r;
-          if (ev.type === "reasoning") {
-            const text = (ev.chunk || "").trim();
-            return {
-              ...r,
-              thinking: text ? [...r.thinking, text] : r.thinking,
-              thinkingMs: r.thinkingMs + (ev.thinkingMs || 0),
-            };
-          }
-          if (ev.type === "tool" && ev.toolStep) {
-            const existingIdx = r.tools.findIndex((item) => item.id === ev.toolStep!.id);
-            const nextTools =
-              existingIdx >= 0
-                ? r.tools.map((item, idx) => (idx === existingIdx ? ev.toolStep! : item))
-                : [...r.tools, ev.toolStep];
-            return { ...r, tools: nextTools };
-          }
-          if (ev.type === "answer") {
-            const text = ev.chunk || "";
-            return {
-              ...r,
-              answer: r.answer && text ? `${r.answer}\n\n${text}` : r.answer || text,
-            };
-          }
-          if (ev.type === "stdout" || ev.type === "stderr") {
-            return { ...r, output: r.output + (ev.chunk || "") };
-          }
-          if (ev.type === "error") {
-            const msg = ev.chunk || "";
-            return {
-              ...r,
-              errorText: r.errorText ? `${r.errorText}\n${msg}` : msg,
-              output: r.output + (msg ? `${msg}\n` : ""),
-              status: "error",
-              finishedAt: Date.now(),
-            };
-          }
-          const code = ev.exitCode ?? 0;
-          const nextStatus = r.status === "error" || code !== 0 ? "error" : "done";
-          return {
-            ...r,
-            status: nextStatus,
-            exitCode: code,
-            finishedAt: Date.now(),
-          };
-        }),
-      );
-
       setSubagents((prev) =>
         prev.map((s) => {
           if (s.id !== ev.runId) return s;
@@ -680,7 +656,6 @@ export function CodeWorkspace({
       );
 
       if (ev.type === "exit" || ev.type === "error") {
-        setActiveRunId((cur) => (cur === ev.runId ? null : cur));
         void loadWorkspace(dir);
       }
     });
@@ -757,6 +732,8 @@ export function CodeWorkspace({
     const usedContinue = opts?.continueSession ?? continueSession;
     const usedWorktree = opts?.worktree ?? worktree;
     const usedFiles = opts?.files ?? [...attachedFiles];
+    const targetSessionId = session.id;
+    const resumeXallSessionId = session.xallSessionId;
 
     const { runId } = await bridge.runCodeAgent({
       dir,
@@ -765,9 +742,12 @@ export function CodeWorkspace({
       effort: usedEffort,
       megaThink: usedMega,
       files: usedFiles,
-      continueSession: usedContinue,
+      sessionId: resumeXallSessionId,
+      continueSession: !resumeXallSessionId && usedContinue,
       worktree: usedWorktree,
     });
+
+    onRegisterRunOwner(runId, targetSessionId);
 
     const rec: AgentRunRecord = {
       id: runId,
@@ -775,7 +755,7 @@ export function CodeWorkspace({
       modelSpec: usedModel,
       effort: usedEffort,
       megaThink: usedMega,
-      continueSession: usedContinue,
+      continueSession: Boolean(resumeXallSessionId) || usedContinue,
       worktree: usedWorktree,
       files: usedFiles,
       answer: "",
@@ -786,8 +766,24 @@ export function CodeWorkspace({
       status: "running",
       startedAt: Date.now(),
     };
-    setRuns((prev) => [...prev, rec]);
-    setActiveRunId(runId);
+    onMutateSession(
+      targetSessionId,
+      (prev) => ({
+        ...prev,
+        title:
+          prev.title === "New code chat"
+            ? clean.replace(/\s+/g, " ").slice(0, 56)
+            : prev.title,
+        workspaceDir: dir || prev.workspaceDir,
+        modelSpec: usedModel,
+        effort: usedEffort,
+        megaThink: usedMega,
+        worktree: usedWorktree,
+        runs: [...prev.runs, rec],
+        updatedAt: Date.now(),
+      }),
+      true,
+    );
     setPrompt("");
   };
 
@@ -798,11 +794,16 @@ export function CodeWorkspace({
     setRuns((prev) =>
       prev.map((r) =>
         r.id === id
-          ? { ...r, output: r.output + t.stoppedByUser, status: "error", finishedAt: Date.now() }
+          ? {
+              ...r,
+              errorText: r.errorText || t.stoppedByUser.trim(),
+              output: r.output + t.stoppedByUser,
+              status: "error",
+              finishedAt: Date.now(),
+            }
           : r,
       ),
     );
-    setActiveRunId(null);
   };
 
   const handleLaunchSubagent = async (subPrompt: string) => {

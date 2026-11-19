@@ -6,6 +6,7 @@ import type {
   CodeFileNode,
   CodeGitState,
   CodeRunEvent,
+  CodeSession,
   McpServerStatus,
   Project,
   ShellTaskEvent,
@@ -541,15 +542,111 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     totalRemoved: 1,
   };
 
+  let codeSessions: CodeSession[] = [
+    {
+      id: "code_demo_1",
+      title: "Проверь текущий git diff в electron/apiClient.ts",
+      workspaceDir: "~/projects/xall-desktop",
+      xallSessionId: "ses_demo_1",
+      modelSpec: "xall-turbo/xallmi-lem:latest",
+      effort: "over_ultra",
+      megaThink: true,
+      worktree: false,
+      runs: [
+        {
+          id: "demo_run_1",
+          prompt: "Проверь текущий git diff в electron/apiClient.ts и ArtifactPane.tsx на краевые случаи.",
+          modelSpec: "xall-turbo/xallmi-lem:latest",
+          effort: "over_ultra",
+          megaThink: true,
+          continueSession: false,
+          worktree: false,
+          files: ["electron/apiClient.ts"],
+          thinking: [
+            "Сначала проверю streaming headers и корректную очистку AbortController в electron/apiClient.ts, затем проверю UTF-8 charset у Blob в ArtifactPane.tsx.",
+          ],
+          thinkingMs: 1840,
+          tools: [
+            {
+              id: "demo_tool_1",
+              tool: "read",
+              title: "read",
+              status: "completed",
+              input: { path: "electron/apiClient.ts" },
+              output: "Read file electron/apiClient.ts, lines 1-92\n...",
+              durationMs: 42,
+            },
+          ],
+          answer:
+            "Проверил изменения в **`electron/apiClient.ts`** и **`src/components/ArtifactPane.tsx`**:\n\n- **`electron/apiClient.ts`** — флаги `mega_think` и `stream` пробрасываются чисто, `AbortController` корректно освобождает соединение при отмене.\n- **`ArtifactPane.tsx`** — MIME-тип `Blob` содержит `charset=utf-8`, кракозябры в кириллице исключены.\n\nРегрессий не обнаружено, все unit-тесты зелёные.",
+          output: "",
+          status: "done",
+          exitCode: 0,
+          startedAt: now - 4200,
+          finishedAt: now - 1000,
+        },
+      ],
+      createdAt: now - 3600_000,
+      updatedAt: now - 1000,
+    },
+    {
+      id: "code_demo_2",
+      title: "Настройка 256K TurboQuant в setup_xall_turbo.py",
+      workspaceDir: "~/projects/xall-ai",
+      xallSessionId: "ses_demo_2",
+      modelSpec: "xall-turbo/xallbi-ion:latest",
+      effort: "high",
+      megaThink: false,
+      worktree: true,
+      runs: [],
+      createdAt: now - 7200_000,
+      updatedAt: now - 5400_000,
+    },
+  ];
+
   return {
     async getInitialState() {
       const params = new URLSearchParams(window.location.search);
-      const effectiveSettings =
-        params.get("noFolderDemo") === "1"
-          ? { ...settings, workspaceDir: "", recentWorkspaces: [] }
-          : settings;
+      const isNoFolder = params.get("noFolderDemo") === "1";
+      const isRunDemo = params.get("codeRunDemo") === "1";
+      const effectiveSettings = isNoFolder
+        ? { ...settings, workspaceDir: "", recentWorkspaces: [] }
+        : settings;
+      const effectiveCodeSessions = isNoFolder
+        ? [
+            {
+              id: "code_demo_empty",
+              title: "New code chat",
+              workspaceDir: "",
+              modelSpec: "xall-turbo/xallmi-lem:latest",
+              effort: "high" as const,
+              megaThink: false,
+              worktree: false,
+              runs: [],
+              createdAt: now,
+              updatedAt: now,
+            },
+          ]
+        : isRunDemo
+          ? codeSessions
+          : [
+              {
+                id: "code_demo_fresh",
+                title: "New code chat",
+                workspaceDir: effectiveSettings.workspaceDir,
+                modelSpec: "xall-turbo/xallmi-lem:latest",
+                effort: "high" as const,
+                megaThink: false,
+                worktree: false,
+                runs: [],
+                createdAt: now,
+                updatedAt: now,
+              },
+              ...codeSessions,
+            ];
       return {
         threads,
+        codeSessions: effectiveCodeSessions,
         projects,
         settings: effectiveSettings,
         isQuickMode: params.get("mode") === "quick",
@@ -590,6 +687,32 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     },
     async deleteThread(id) {
       threads = threads.filter((t) => t.id !== id);
+      return true;
+    },
+    async createCodeSession(opts) {
+      const s: CodeSession = {
+        id: `code_${Date.now()}`,
+        title: opts?.title || "New code chat",
+        workspaceDir: opts?.workspaceDir ?? settings.workspaceDir ?? "",
+        modelSpec: opts?.modelSpec || "xall-turbo/xallmi-lem:latest",
+        effort: opts?.effort || settings.defaultEffort || "high",
+        megaThink: opts?.megaThink ?? settings.megaThink ?? false,
+        worktree: opts?.worktree ?? false,
+        runs: [],
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      codeSessions = [s, ...codeSessions];
+      return s;
+    },
+    async updateCodeSession(id, patch) {
+      const s = codeSessions.find((item) => item.id === id);
+      if (!s) return null;
+      Object.assign(s, patch, { updatedAt: Date.now() });
+      return { ...s };
+    },
+    async deleteCodeSession(id) {
+      codeSessions = codeSessions.filter((s) => s.id !== id);
       return true;
     },
     async createProject(input) {

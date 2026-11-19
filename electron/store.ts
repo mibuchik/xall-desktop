@@ -6,6 +6,8 @@ import type {
   AppSettings,
   ChatMessage,
   ChatThread,
+  CodeRunRecord,
+  CodeSession,
   EffortLevel,
   Project,
   ProjectFile,
@@ -26,6 +28,7 @@ interface PersistedData {
   settings: AppSettings;
   projects: Project[];
   threads: ChatThread[];
+  codeSessions?: CodeSession[];
   sideQuestions?: SideQuestionRecord[];
   workspaceNotes?: StoredNote[];
 }
@@ -72,6 +75,7 @@ export class DesktopStore {
       settings: defaultSettings(),
       projects: [],
       threads: [],
+      codeSessions: [],
     };
     if (!fs.existsSync(this.filePath)) {
       return fallback;
@@ -87,11 +91,23 @@ export class DesktopStore {
       ) {
         mergedSettings.workspaceDir = "";
       }
+      const rawCodeSessions = Array.isArray(parsed.codeSessions) ? parsed.codeSessions : [];
+      const sanitizedCodeSessions: CodeSession[] = rawCodeSessions.map((sess) => ({
+        ...sess,
+        runs: Array.isArray(sess.runs)
+          ? sess.runs.map((r) =>
+              r.status === "running"
+                ? { ...r, status: "error" as const, finishedAt: r.finishedAt || Date.now() }
+                : r,
+            )
+          : [],
+      }));
       return {
         version: 1,
         settings: mergedSettings,
         projects: Array.isArray(parsed.projects) ? parsed.projects : [],
         threads: Array.isArray(parsed.threads) ? parsed.threads : [],
+        codeSessions: sanitizedCodeSessions,
         sideQuestions: Array.isArray(parsed.sideQuestions) ? parsed.sideQuestions : [],
         workspaceNotes: Array.isArray(parsed.workspaceNotes) ? parsed.workspaceNotes : [],
       };
@@ -170,6 +186,86 @@ export class DesktopStore {
     const before = this.data.threads.length;
     this.data.threads = this.data.threads.filter((t) => t.id !== threadId);
     if (this.data.threads.length !== before) {
+      this.persist();
+      return true;
+    }
+    return false;
+  }
+
+  listCodeSessions(): CodeSession[] {
+    const items = Array.isArray(this.data.codeSessions) ? this.data.codeSessions : [];
+    return [...items].sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  getCodeSession(sessionId: string): CodeSession | undefined {
+    return (this.data.codeSessions || []).find((s) => s.id === sessionId);
+  }
+
+  createCodeSession(opts?: {
+    workspaceDir?: string;
+    title?: string;
+    modelSpec?: string;
+    effort?: EffortLevel;
+    megaThink?: boolean;
+    worktree?: boolean;
+  }): CodeSession {
+    const now = Date.now();
+    const s = this.data.settings;
+    const defaultModelSpec = s.defaultModel.includes("ion")
+      ? "xall-turbo/xallbi-ion:latest"
+      : "xall-turbo/xallmi-lem:latest";
+    const session: CodeSession = {
+      id: `code_${crypto.randomBytes(8).toString("hex")}`,
+      title: opts?.title?.trim() || "New code chat",
+      workspaceDir: opts?.workspaceDir ?? s.workspaceDir ?? "",
+      modelSpec: opts?.modelSpec || defaultModelSpec,
+      effort: opts?.effort || s.defaultEffort || "high",
+      megaThink: opts?.megaThink ?? s.megaThink ?? false,
+      worktree: opts?.worktree ?? false,
+      runs: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.data.codeSessions = [session, ...(this.data.codeSessions || [])];
+    this.persist();
+    return session;
+  }
+
+  updateCodeSession(
+    sessionId: string,
+    patch: Partial<
+      Pick<
+        CodeSession,
+        "title" | "workspaceDir" | "xallSessionId" | "modelSpec" | "effort" | "megaThink" | "worktree" | "runs"
+      >
+    >,
+  ): CodeSession | null {
+    const sess = this.getCodeSession(sessionId);
+    if (!sess) return null;
+    const safePatch: typeof patch = { ...patch };
+    if (Array.isArray(safePatch.runs)) {
+      safePatch.runs = safePatch.runs.slice(-40).map((r: CodeRunRecord) => ({
+        ...r,
+        output: r.output ? r.output.slice(0, 24_000) : "",
+        answer: r.answer ? r.answer.slice(0, 64_000) : "",
+        tools: Array.isArray(r.tools)
+          ? r.tools.slice(-30).map((step) => ({
+              ...step,
+              output: step.output ? step.output.slice(0, 4_000) : undefined,
+            }))
+          : [],
+      }));
+    }
+    Object.assign(sess, safePatch, { updatedAt: Date.now() });
+    this.persist();
+    return sess;
+  }
+
+  deleteCodeSession(sessionId: string): boolean {
+    const list = this.data.codeSessions || [];
+    const before = list.length;
+    this.data.codeSessions = list.filter((s) => s.id !== sessionId);
+    if (this.data.codeSessions.length !== before) {
       this.persist();
       return true;
     }

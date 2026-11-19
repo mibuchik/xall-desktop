@@ -271,6 +271,9 @@ describe("codeRunner git diff parser and path guard", () => {
     expect(eEv).toEqual([{ runId: "run_1", type: "error", chunk: "Model unavailable" }]);
 
     expect(parseCodeRunJsonLine(JSON.stringify({ type: "step_start" }), "run_1")).toEqual([]);
+    expect(
+      parseCodeRunJsonLine(JSON.stringify({ type: "step_start", sessionID: "ses_abc123" }), "run_1"),
+    ).toEqual([{ runId: "run_1", type: "session", sessionId: "ses_abc123" }]);
     expect(parseCodeRunJsonLine(JSON.stringify({ type: "step_finish" }), "run_1")).toEqual([]);
     expect(parseCodeRunJsonLine("\u001b[0mplain fallback line", "run_1")).toEqual([
       { runId: "run_1", type: "stdout", chunk: "plain fallback line\n" },

@@ -193,13 +193,49 @@ export interface CodeRunToolStep {
   durationMs?: number;
 }
 
+export interface CodeRunRecord {
+  id: string;
+  prompt: string;
+  modelSpec: string;
+  effort: EffortLevel;
+  megaThink: boolean;
+  continueSession: boolean;
+  worktree: boolean;
+  files: string[];
+  answer: string;
+  thinking: string[];
+  thinkingMs: number;
+  tools: CodeRunToolStep[];
+  errorText?: string;
+  output: string;
+  status: "running" | "done" | "error";
+  exitCode?: number;
+  startedAt: number;
+  finishedAt?: number;
+}
+
+export interface CodeSession {
+  id: string;
+  title: string;
+  workspaceDir: string;
+  xallSessionId?: string;
+  modelSpec: string;
+  effort: EffortLevel;
+  megaThink: boolean;
+  worktree: boolean;
+  runs: CodeRunRecord[];
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface CodeRunEvent {
   runId: string;
-  type: "stdout" | "stderr" | "reasoning" | "tool" | "answer" | "exit" | "error";
+  type: "stdout" | "stderr" | "reasoning" | "tool" | "answer" | "session" | "exit" | "error";
   chunk?: string;
   exitCode?: number;
   thinkingMs?: number;
   toolStep?: CodeRunToolStep;
+  sessionId?: string;
 }
 
 export interface ShellTaskEvent {
@@ -279,6 +315,7 @@ export interface StoreMarketplaceManifest {
 
 export interface InitialStatePayload {
   threads: ChatThread[];
+  codeSessions: CodeSession[];
   projects: Project[];
   settings: AppSettings;
   isQuickMode: boolean;
@@ -292,6 +329,24 @@ export interface XaLLDesktopBridge {
   createThread(opts?: { projectId?: string | null; title?: string; model?: string; effort?: EffortLevel }): Promise<ChatThread>;
   updateThread(threadId: string, patch: Partial<Pick<ChatThread, "title" | "projectId" | "model" | "effort" | "megaThink">>): Promise<ChatThread | null>;
   deleteThread(threadId: string): Promise<boolean>;
+  createCodeSession(opts?: {
+    workspaceDir?: string;
+    title?: string;
+    modelSpec?: string;
+    effort?: EffortLevel;
+    megaThink?: boolean;
+    worktree?: boolean;
+  }): Promise<CodeSession>;
+  updateCodeSession(
+    sessionId: string,
+    patch: Partial<
+      Pick<
+        CodeSession,
+        "title" | "workspaceDir" | "xallSessionId" | "modelSpec" | "effort" | "megaThink" | "worktree" | "runs"
+      >
+    >,
+  ): Promise<CodeSession | null>;
+  deleteCodeSession(sessionId: string): Promise<boolean>;
   createProject(input: { name: string; description: string; systemPrompt: string }): Promise<Project>;
   updateProject(projectId: string, patch: Partial<Pick<Project, "name" | "description" | "systemPrompt">>): Promise<Project | null>;
   deleteProject(projectId: string): Promise<boolean>;
@@ -329,6 +384,7 @@ export interface XaLLDesktopBridge {
     effort: EffortLevel;
     megaThink: boolean;
     files?: string[];
+    sessionId?: string;
     continueSession?: boolean;
     worktree?: boolean;
   }): Promise<{ runId: string }>;

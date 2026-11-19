@@ -19,6 +19,10 @@ const bridge: XaLLDesktopBridge = {
   updateThread: (threadId, patch) => ipcRenderer.invoke("thread:update", threadId, patch),
   deleteThread: (threadId) => ipcRenderer.invoke("thread:delete", threadId),
 
+  createCodeSession: (opts) => ipcRenderer.invoke("code-session:create", opts),
+  updateCodeSession: (sessionId, patch) => ipcRenderer.invoke("code-session:update", sessionId, patch),
+  deleteCodeSession: (sessionId) => ipcRenderer.invoke("code-session:delete", sessionId),
+
   createProject: (input) => ipcRenderer.invoke("project:create", input),
   updateProject: (projectId, patch) => ipcRenderer.invoke("project:update", projectId, patch),
   deleteProject: (projectId) => ipcRenderer.invoke("project:delete", projectId),

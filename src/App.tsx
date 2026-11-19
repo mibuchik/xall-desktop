@@ -26,6 +26,7 @@ import type {
   ArtifactItem,
   Attachment,
   ChatThread,
+  CodeSession,
   EffortLevel,
   McpServerConfig,
   McpServerStatus,
@@ -43,6 +44,8 @@ export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>("chat");
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [codeSessions, setCodeSessions] = useState<CodeSession[]>([]);
+  const [activeCodeSessionId, setActiveCodeSessionId] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [settings, setSettings] = useState<AppSettings>({
     apiUrl: "http://127.0.0.1:8787",
@@ -71,6 +74,9 @@ export function App() {
   const [artifactDismissed, setArtifactDismissed] = useState(false);
 
   const streamMetaRef = useRef<{ streamId: string; threadId: string; assistantMsgId: string } | null>(null);
+  const codeRunOwnerRef = useRef<Map<string, string>>(new Map());
+  const codeSessionsRef = useRef<CodeSession[]>([]);
+  codeSessionsRef.current = codeSessions;
 
   const refreshHealth = useCallback(async () => {
     const h = await bridge.getApiHealth();
@@ -89,10 +95,12 @@ export function App() {
       const init = await bridge.getInitialState();
       if (!mounted) return;
       setThreads(init.threads);
+      setCodeSessions(init.codeSessions || []);
       setProjects(init.projects);
       setSettings(init.settings);
       setIsQuickMode(init.isQuickMode);
       setActiveThreadId(init.threads[0]?.id ?? null);
+      setActiveCodeSessionId(init.codeSessions?.[0]?.id ?? null);
 
       const urlParams = new URLSearchParams(window.location.search);
       const qTheme = urlParams.get("theme") as AppTheme | null;
@@ -325,6 +333,112 @@ export function App() {
     [threads, activeThreadId],
   );
 
+  const activeCodeSession = useMemo(
+    () => codeSessions.find((s) => s.id === activeCodeSessionId) || codeSessions[0] || null,
+    [codeSessions, activeCodeSessionId],
+  );
+
+  const mutateCodeSession = useCallback(
+    (sessionId: string, updater: (prev: CodeSession) => CodeSession, persist = false) => {
+      setCodeSessions((prev) =>
+        prev.map((sess) => {
+          if (sess.id !== sessionId) return sess;
+          const next = updater(sess);
+          if (persist) {
+            void bridge.updateCodeSession(sessionId, {
+              title: next.title,
+              workspaceDir: next.workspaceDir,
+              xallSessionId: next.xallSessionId,
+              modelSpec: next.modelSpec,
+              effort: next.effort,
+              megaThink: next.megaThink,
+              worktree: next.worktree,
+              runs: next.runs,
+            });
+          }
+          return next;
+        }),
+      );
+    },
+    [bridge],
+  );
+
+  // Persistent listener for Code agent events so background runs keep streaming even across tab/session switches
+  useEffect(() => {
+    if (isQuickMode) return;
+    return bridge.onCodeRunEvent((ev) => {
+      const ownerSessionId = codeRunOwnerRef.current.get(ev.runId);
+      if (!ownerSessionId) return;
+
+      const shouldPersist = ev.type === "exit" || ev.type === "error" || ev.type === "session";
+      mutateCodeSession(
+        ownerSessionId,
+        (sess) => {
+          if (ev.type === "session" && ev.sessionId) {
+            return { ...sess, xallSessionId: ev.sessionId, updatedAt: Date.now() };
+          }
+          const nextRuns = sess.runs.map((r) => {
+            if (r.id !== ev.runId) return r;
+            if (ev.type === "reasoning") {
+              const text = (ev.chunk || "").trim();
+              return {
+                ...r,
+                thinking: text ? [...r.thinking, text] : r.thinking,
+                thinkingMs: r.thinkingMs + (ev.thinkingMs || 0),
+              };
+            }
+            if (ev.type === "tool" && ev.toolStep) {
+              const existingIdx = r.tools.findIndex((item) => item.id === ev.toolStep!.id);
+              const nextTools =
+                existingIdx >= 0
+                  ? r.tools.map((item, idx) => (idx === existingIdx ? ev.toolStep! : item))
+                  : [...r.tools, ev.toolStep];
+              return { ...r, tools: nextTools };
+            }
+            if (ev.type === "answer") {
+              const text = ev.chunk || "";
+              return {
+                ...r,
+                answer: r.answer && text ? `${r.answer}\n\n${text}` : r.answer || text,
+              };
+            }
+            if (ev.type === "stdout" || ev.type === "stderr") {
+              return { ...r, output: r.output + (ev.chunk || "") };
+            }
+            if (ev.type === "error") {
+              const msg = ev.chunk || "";
+              return {
+                ...r,
+                errorText: r.errorText ? `${r.errorText}\n${msg}` : msg,
+                output: r.output + (msg ? `${msg}\n` : ""),
+                status: "error" as const,
+                finishedAt: Date.now(),
+              };
+            }
+            const code = ev.exitCode ?? 0;
+            const nextStatus = r.status === "error" || code !== 0 ? ("error" as const) : ("done" as const);
+            return {
+              ...r,
+              status: nextStatus,
+              exitCode: code,
+              finishedAt: Date.now(),
+            };
+          });
+          return { ...sess, runs: nextRuns, updatedAt: Date.now() };
+        },
+        shouldPersist,
+      );
+
+      if (ev.type === "exit") {
+        codeRunOwnerRef.current.delete(ev.runId);
+      }
+    });
+  }, [bridge, isQuickMode, mutateCodeSession]);
+
+  const registerCodeRunOwner = useCallback((runId: string, sessionId: string) => {
+    codeRunOwnerRef.current.set(runId, sessionId);
+  }, []);
+
   const activeProject = useMemo(
     () => (activeThread?.projectId ? projects.find((p) => p.id === activeThread.projectId) : undefined),
     [activeThread, projects],
@@ -351,6 +465,64 @@ export function App() {
 
   const isOnEmptyNewChat = Boolean(
     activeTab === "chat" && activeThread && activeThread.messages.length === 0,
+  );
+
+  const isOnEmptyNewCodeChat = Boolean(
+    activeTab === "code" && activeCodeSession && activeCodeSession.runs.length === 0,
+  );
+
+  const handleNewCodeChat = useCallback(async () => {
+    const targetDir = settings.workspaceDir || "";
+    // Never spawn duplicate empty code chats if already in one
+    if (activeCodeSession && activeCodeSession.runs.length === 0) {
+      setActiveTab("code");
+      return;
+    }
+    const existingEmpty = codeSessions.find(
+      (item) => item.runs.length === 0 && (item.workspaceDir || "") === targetDir,
+    );
+    if (existingEmpty) {
+      setActiveCodeSessionId(existingEmpty.id);
+      setActiveTab("code");
+      return;
+    }
+    const created = await bridge.createCodeSession({ workspaceDir: targetDir });
+    setCodeSessions((prev) => [created, ...prev]);
+    setActiveCodeSessionId(created.id);
+    setActiveTab("code");
+  }, [bridge, activeCodeSession, codeSessions, settings.workspaceDir]);
+
+  const handleSelectCodeSession = useCallback(
+    (sessionId: string) => {
+      setActiveCodeSessionId(sessionId);
+      setActiveTab("code");
+      const target = codeSessionsRef.current.find((s) => s.id === sessionId);
+      if (target && target.workspaceDir && target.workspaceDir !== settings.workspaceDir) {
+        void bridge.saveSettings({ workspaceDir: target.workspaceDir }).then((next) => {
+          setSettings(next);
+          void bridge.listSkills(target.workspaceDir).then(setSkills);
+        });
+      }
+    },
+    [bridge, settings.workspaceDir],
+  );
+
+  const handleDeleteCodeSession = useCallback(
+    async (sessionId: string) => {
+      await bridge.deleteCodeSession(sessionId);
+      const remaining = codeSessions.filter((item) => item.id !== sessionId);
+      if (remaining.length === 0) {
+        const fresh = await bridge.createCodeSession({ workspaceDir: settings.workspaceDir || "" });
+        setCodeSessions([fresh]);
+        setActiveCodeSessionId(fresh.id);
+        return;
+      }
+      setCodeSessions(remaining);
+      if (activeCodeSessionId === sessionId) {
+        setActiveCodeSessionId(remaining[0].id);
+      }
+    },
+    [bridge, codeSessions, activeCodeSessionId, settings.workspaceDir],
   );
 
   const handleNewChat = useCallback(
@@ -387,18 +559,22 @@ export function App() {
     [bridge, activeThread, threads],
   );
 
-  // Global Ctrl+N / Cmd+N shortcut to open a new chat cleanly
+  // Global Ctrl+N / Cmd+N shortcut to open a new chat (or new code chat when on Code tab)
   useEffect(() => {
     if (isQuickMode) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
-        void handleNewChat(null);
+        if (activeTab === "code") {
+          void handleNewCodeChat();
+        } else {
+          void handleNewChat(null);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isQuickMode, handleNewChat]);
+  }, [isQuickMode, activeTab, handleNewChat, handleNewCodeChat]);
 
   const handleDeleteThread = async (threadId: string) => {
     await bridge.deleteThread(threadId);
@@ -598,17 +774,23 @@ export function App() {
           onSelectTab={setActiveTab}
           threads={threads}
           activeThreadId={activeThread?.id ?? null}
+          codeSessions={codeSessions}
+          activeCodeSessionId={activeCodeSession?.id ?? null}
           projects={projects}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           canCreateNewChat={!isOnEmptyNewChat}
+          canCreateNewCodeChat={!isOnEmptyNewCodeChat}
           onNewChat={() => void handleNewChat(null)}
+          onNewCodeChat={() => void handleNewCodeChat()}
           onSelectThread={(id) => {
             setActiveThreadId(id);
             setSelectedArtifactId(null);
             setArtifactDismissed(false);
           }}
           onDeleteThread={(id) => void handleDeleteThread(id)}
+          onSelectCodeSession={handleSelectCodeSession}
+          onDeleteCodeSession={(id) => void handleDeleteCodeSession(id)}
           health={health}
           onRefreshHealth={() => void refreshHealth()}
           onOpenSettings={() => {
@@ -710,16 +892,19 @@ export function App() {
             />
           ) : null}
 
-          {activeTab === "code" ? (
+          {activeTab === "code" && activeCodeSession ? (
             <CodeWorkspace
               t={t}
               language={settings.language || "ru"}
               bridge={bridge}
-              initialDir={settings.workspaceDir}
+              session={activeCodeSession}
+              initialDir={activeCodeSession.workspaceDir || settings.workspaceDir}
               recentDirs={settings.recentWorkspaces || []}
               mcpServers={mcpServers}
               defaultModel={settings.defaultModel}
               demoSlashOpen={demoSlashOpen}
+              onMutateSession={mutateCodeSession}
+              onRegisterRunOwner={registerCodeRunOwner}
               onOpenSettings={() => {
                 setSettingsInitialTab("appearance");
                 setSettingsOpen(true);
@@ -730,6 +915,7 @@ export function App() {
               }}
               onOpenStore={() => setActiveTab("store")}
               onWorkspaceDirChanged={(dir) => {
+                mutateCodeSession(activeCodeSession.id, (prev) => ({ ...prev, workspaceDir: dir }), true);
                 void bridge.saveSettings({ workspaceDir: dir }).then((next) => {
                   setSettings(next);
                   void bridge.listSkills(dir).then(setSkills);

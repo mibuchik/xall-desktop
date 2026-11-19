@@ -774,12 +774,16 @@ export function parseCodeRunJsonLine(rawLine: string, runId: string): CodeRunEve
   }
 
   const evType = typeof obj.type === "string" ? obj.type : "";
+  const sessionId = typeof obj.sessionID === "string" && obj.sessionID.trim() ? obj.sessionID.trim() : undefined;
   const part =
     obj.part && typeof obj.part === "object"
       ? (obj.part as Record<string, unknown>)
       : undefined;
 
-  if (evType === "step_start" || evType === "step_finish") {
+  if (evType === "step_start") {
+    return sessionId ? [{ runId, type: "session", sessionId }] : [];
+  }
+  if (evType === "step_finish") {
     return [];
   }
 
@@ -915,6 +919,7 @@ export class CodeAgentRunner {
     effort: EffortLevel;
     megaThink: boolean;
     files?: string[];
+    sessionId?: string;
     continueSession?: boolean;
     worktree?: boolean;
     onEvent: (ev: CodeRunEvent) => void;
@@ -927,6 +932,7 @@ export class CodeAgentRunner {
       effort,
       megaThink,
       files = [],
+      sessionId,
       continueSession = false,
       worktree = false,
       onEvent,
@@ -943,6 +949,7 @@ export class CodeAgentRunner {
 
     const cwd = dir && fs.existsSync(dir) ? dir : os.homedir();
     const resolvedModelSpec = normalizeCodeModelSpec(modelSpec);
+    const cleanSessionId = sessionId?.trim() || "";
 
     const args = [
       "--standalone",
@@ -955,7 +962,7 @@ export class CodeAgentRunner {
       "--effort",
       effort,
       ...(megaThink ? ["--mega-think"] : []),
-      ...(continueSession ? ["--continue"] : []),
+      ...(cleanSessionId ? ["--session", cleanSessionId] : continueSession ? ["--continue"] : []),
       ...(worktree ? ["--worktree"] : []),
       "-m",
       resolvedModelSpec,
@@ -970,7 +977,8 @@ export class CodeAgentRunner {
       }
     }
 
-    const finalPrompt = continueSession ? prompt : `${CODE_SUBAGENT_PROMPT_HEADER}\n\n${prompt}`;
+    const finalPrompt =
+      cleanSessionId || continueSession ? prompt : `${CODE_SUBAGENT_PROMPT_HEADER}\n\n${prompt}`;
     args.push(finalPrompt);
 
     const proc = spawn(bin, args, {
@@ -983,8 +991,13 @@ export class CodeAgentRunner {
     proc.stdout.setEncoding("utf-8");
     proc.stderr.setEncoding("utf-8");
     let stdoutBuf = "";
+    let emittedSession = false;
     const flushLine = (line: string) => {
       for (const ev of parseCodeRunJsonLine(line, runId)) {
+        if (ev.type === "session") {
+          if (emittedSession) continue;
+          emittedSession = true;
+        }
         onEvent(ev);
       }
     };

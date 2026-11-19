@@ -11,6 +11,8 @@ export interface UiStrings {
   workspaceNav: string;
   newChat: string;
   alreadyInNewChat: string;
+  newCodeChat: string;
+  alreadyInNewCodeChat: string;
   tabChat: string;
   tabProjects: string;
   tabCode: string;
@@ -19,6 +21,10 @@ export interface UiStrings {
   recentChats: string;
   noMatchingChats: string;
   deleteChat: string;
+  filterCodeChats: string;
+  recentCodeChats: string;
+  noMatchingCodeChats: string;
+  deleteCodeChat: string;
   checkingApi: string;
   apiOnline: string;
   apiGatewayBusy: string;
@@ -290,6 +296,8 @@ const RU: UiStrings = {
   workspaceNav: "Навигация",
   newChat: "Новый чат",
   alreadyInNewChat: "Вы уже в новом пустом чате",
+  newCodeChat: "Новый код-чат",
+  alreadyInNewCodeChat: "Вы уже в новом пустом код-чате",
   tabChat: "Чат",
   tabProjects: "Проекты",
   tabCode: "Код",
@@ -298,6 +306,10 @@ const RU: UiStrings = {
   recentChats: "Недавние чаты",
   noMatchingChats: "Ничего не найдено.",
   deleteChat: "Удалить чат",
+  filterCodeChats: "Поиск код-чатов...",
+  recentCodeChats: "Недавние код-чаты",
+  noMatchingCodeChats: "Код-чаты не найдены.",
+  deleteCodeChat: "Удалить код-чат",
   checkingApi: "Проверка XaLL API...",
   apiOnline: "XaLL API · Онлайн",
   apiGatewayBusy: "Шлюз активен · GPU занят",
@@ -632,6 +644,8 @@ const EN: UiStrings = {
   workspaceNav: "Workspace navigation",
   newChat: "New chat",
   alreadyInNewChat: "Already in an empty new chat",
+  newCodeChat: "New code chat",
+  alreadyInNewCodeChat: "Already in an empty new code chat",
   tabChat: "Chat",
   tabProjects: "Projects",
   tabCode: "Code",
@@ -640,6 +654,10 @@ const EN: UiStrings = {
   recentChats: "Recent chats",
   noMatchingChats: "No matching conversations.",
   deleteChat: "Delete chat",
+  filterCodeChats: "Filter code chats...",
+  recentCodeChats: "Recent code chats",
+  noMatchingCodeChats: "No matching code chats.",
+  deleteCodeChat: "Delete code chat",
   checkingApi: "Checking XaLL API...",
   apiOnline: "XaLL API · Online",
   apiGatewayBusy: "Gateway up · GPU busy",
