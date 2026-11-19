@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildSandboxDocument, extensionForArtifact, extractThreadArtifacts } from "../src/lib/artifacts";
+import {
+  buildSandboxDocument,
+  extensionForArtifact,
+  extractThreadArtifacts,
+  removeArtifactFromMessageContent,
+} from "../src/lib/artifacts";
 import type { ChatMessage } from "../src/lib/types";
 
 describe("artifact extraction and sandbox rendering", () => {
@@ -64,5 +69,21 @@ describe("artifact extraction and sandbox rendering", () => {
     });
     expect(doc).toContain("default-src 'none'");
     expect(doc).toContain('content="dark"');
+  });
+
+  it("removes explicit xall-artifact and fenced code artifacts cleanly from message markdown", () => {
+    const rawExplicit =
+      'Intro text.\n<xall-artifact identifier="a" type="html" title="One"><p>1</p></xall-artifact>\n' +
+      '<xall-artifact identifier="b" type="svg" title="Two"><svg/></xall-artifact>';
+    const afterFirst = removeArtifactFromMessageContent(rawExplicit, "m1", "m1:art:0");
+    expect(afterFirst).not.toContain('identifier="a"');
+    expect(afterFirst).toContain('identifier="b"');
+    expect(afterFirst).toContain("Intro text.");
+
+    const rawFence = "Before\n```mermaid\nflowchart TD\nA-->B\n```\nAfter";
+    const afterFence = removeArtifactFromMessageContent(rawFence, "m2", "m2:fence:1");
+    expect(afterFence).not.toContain("flowchart TD");
+    expect(afterFence).toContain("Before");
+    expect(afterFence).toContain("After");
   });
 });

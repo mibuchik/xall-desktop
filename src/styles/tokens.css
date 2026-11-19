@@ -2427,6 +2427,78 @@ button {
   gap: 6px;
 }
 
+.ov-item-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 8px;
+}
+
+.ov-item-row:hover {
+  background: var(--bg-surface);
+}
+
+.ov-item-row .ov-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.ov-item-row:hover .ov-item {
+  background: transparent;
+}
+
+.ov-item-del {
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.65;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: opacity 110ms ease, background 110ms ease, color 110ms ease;
+}
+
+.ov-item-del:hover,
+.ov-item-del:focus-visible {
+  opacity: 1;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.ov-artifact-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ov-artifact-detail-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ov-artifact-detail-del {
+  padding: 4px 8px;
+  font-size: 11.5px;
+  gap: 5px;
+  color: var(--danger);
+  flex-shrink: 0;
+}
+
 .ov-side-detail {
   flex: 1;
   min-height: 0;

@@ -850,6 +850,19 @@ export function App() {
                   theme={settings.theme}
                   onSelectVersion={(id) => setSelectedArtifactId(id)}
                   onSaveFile={(name, content) => void bridge.saveArtifactFile(name, content)}
+                  onDelete={async (art) => {
+                    const updated = await bridge.deleteThreadArtifact(
+                      activeThread.id,
+                      art.messageId,
+                      art.id,
+                    );
+                    if (updated) {
+                      setThreads((prev) =>
+                        prev.map((thr) => (thr.id === updated.id ? updated : thr)),
+                      );
+                      setSelectedArtifactId(null);
+                    }
+                  }}
                   onClose={() => setArtifactDismissed(true)}
                 />
               ) : null}

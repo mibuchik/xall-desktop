@@ -75,6 +75,7 @@ export interface UiStrings {
   expandPane: string;
   restoreWidth: string;
   closePane: string;
+  deleteArtifact: string;
   artifactVersion: string;
 
   // Projects view
@@ -402,6 +403,7 @@ const RU: UiStrings = {
   expandPane: "Развернуть панель",
   restoreWidth: "Обычная ширина",
   closePane: "Закрыть панель артефакта",
+  deleteArtifact: "Удалить артефакт",
   artifactVersion: "Версия артефакта",
 
   projectsTitle: "Проекты",
@@ -750,6 +752,7 @@ const EN: UiStrings = {
   expandPane: "Expand pane",
   restoreWidth: "Restore width",
   closePane: "Close artifact pane",
+  deleteArtifact: "Delete artifact",
   artifactVersion: "Artifact version",
 
   projectsTitle: "Projects",

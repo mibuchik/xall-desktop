@@ -329,6 +329,7 @@ export interface XaLLDesktopBridge {
   createThread(opts?: { projectId?: string | null; title?: string; model?: string; effort?: EffortLevel }): Promise<ChatThread>;
   updateThread(threadId: string, patch: Partial<Pick<ChatThread, "title" | "projectId" | "model" | "effort" | "megaThink">>): Promise<ChatThread | null>;
   deleteThread(threadId: string): Promise<boolean>;
+  deleteThreadArtifact(threadId: string, messageId: string, artifactId: string): Promise<ChatThread | null>;
   createCodeSession(opts?: {
     workspaceDir?: string;
     title?: string;

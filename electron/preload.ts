@@ -18,6 +18,8 @@ const bridge: XaLLDesktopBridge = {
   createThread: (opts) => ipcRenderer.invoke("thread:create", opts),
   updateThread: (threadId, patch) => ipcRenderer.invoke("thread:update", threadId, patch),
   deleteThread: (threadId) => ipcRenderer.invoke("thread:delete", threadId),
+  deleteThreadArtifact: (threadId, messageId, artifactId) =>
+    ipcRenderer.invoke("thread:delete-artifact", threadId, messageId, artifactId),
 
   createCodeSession: (opts) => ipcRenderer.invoke("code-session:create", opts),
   updateCodeSession: (sessionId, patch) => ipcRenderer.invoke("code-session:update", sessionId, patch),

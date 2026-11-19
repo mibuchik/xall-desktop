@@ -249,6 +249,11 @@ function registerIpcHandlers(): void {
   );
   ipcMain.handle("thread:update", (_ev, threadId: string, patch) => store.updateThread(threadId, patch));
   ipcMain.handle("thread:delete", (_ev, threadId: string) => store.deleteThread(threadId));
+  ipcMain.handle(
+    "thread:delete-artifact",
+    (_ev, threadId: string, messageId: string, artifactId: string) =>
+      store.deleteThreadArtifact(threadId, messageId, artifactId),
+  );
 
   ipcMain.handle("code-session:create", (_ev, opts) => store.createCodeSession(opts));
   ipcMain.handle("code-session:update", (_ev, sessionId: string, patch) =>

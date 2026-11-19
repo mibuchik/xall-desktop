@@ -710,19 +710,32 @@ export function CodeOverviewPanel({
             {artifacts.length > 0 ? (
               <div className="ov-items">
                 {artifacts.slice(0, 4).map((art) => (
-                  <button
-                    key={art.id}
-                    type="button"
-                    className="ov-item"
-                    onClick={() => {
-                      setCreatingNote(false);
-                      setSelectedArtifactId(art.id);
-                      onChangeView("artifacts");
-                    }}
-                  >
-                    <FileText size={14} className="ov-icon" />
-                    <span className="ov-item-label">{art.title}</span>
-                  </button>
+                  <div key={art.id} className="ov-item-row">
+                    <button
+                      type="button"
+                      className="ov-item"
+                      onClick={() => {
+                        setCreatingNote(false);
+                        setSelectedArtifactId(art.id);
+                        onChangeView("artifacts");
+                      }}
+                    >
+                      <FileText size={14} className="ov-icon" />
+                      <span className="ov-item-label">{art.title}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ov-item-del"
+                      onClick={() => {
+                        if (selectedArtifactId === art.id) setSelectedArtifactId(null);
+                        void onDeleteNote(art.id);
+                      }}
+                      aria-label={t.removeItem(art.title)}
+                      title={t.deleteArtifact}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
                 ))}
                 {artifacts.length > 4 ? (
                   <button
@@ -1503,11 +1516,13 @@ export function CodeOverviewPanel({
                     </button>
                     <button
                       type="button"
-                      className="tree-attach-btn"
-                      style={{ color: "var(--danger)" }}
-                      onClick={() => void onDeleteNote(art.id)}
+                      className="ov-item-del"
+                      onClick={() => {
+                        if (selectedArtifactId === art.id) setSelectedArtifactId(null);
+                        void onDeleteNote(art.id);
+                      }}
                       aria-label={t.removeItem(art.title)}
-                      title={t.removeItem(art.title)}
+                      title={t.deleteArtifact}
                     >
                       <Trash2 size={12} />
                     </button>
@@ -1516,6 +1531,24 @@ export function CodeOverviewPanel({
               </div>
               {activeArtifact ? (
                 <div className="ov-side-detail scroller">
+                  <div className="ov-artifact-detail-head">
+                    <span className="ov-artifact-detail-title" title={activeArtifact.title}>
+                      {activeArtifact.title}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-ghost ov-artifact-detail-del"
+                      onClick={() => {
+                        setSelectedArtifactId(null);
+                        void onDeleteNote(activeArtifact.id);
+                      }}
+                      title={t.deleteArtifact}
+                      aria-label={t.removeItem(activeArtifact.title)}
+                    >
+                      <Trash2 size={13} />
+                      <span>{t.deleteArtifact}</span>
+                    </button>
+                  </div>
                   <SafeMarkdownBlock markdown={artifactMarkdown || activeArtifact.content || ""} />
                 </div>
               ) : null}

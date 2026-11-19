@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { removeArtifactFromMessageContent } from "../src/lib/artifacts";
 import type {
   AppSettings,
   ChatMessage,
@@ -292,6 +293,20 @@ export class DesktopStore {
     Object.assign(m, patch);
     t.updatedAt = Date.now();
     this.persist();
+  }
+
+  deleteThreadArtifact(threadId: string, messageId: string, artifactId: string): ChatThread | null {
+    const t = this.getThread(threadId);
+    if (!t) return null;
+    const m = t.messages.find((item) => item.id === messageId);
+    if (!m) return t;
+    const updated = removeArtifactFromMessageContent(m.content, messageId, artifactId);
+    if (updated !== m.content) {
+      m.content = updated;
+      t.updatedAt = Date.now();
+      this.persist();
+    }
+    return t;
   }
 
   listProjects(): Project[] {

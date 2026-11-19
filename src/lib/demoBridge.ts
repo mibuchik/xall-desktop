@@ -1,3 +1,4 @@
+import { removeArtifactFromMessageContent } from "./artifacts";
 import type {
   ApiHealth,
   AppSettings,
@@ -688,6 +689,16 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     async deleteThread(id) {
       threads = threads.filter((t) => t.id !== id);
       return true;
+    },
+    async deleteThreadArtifact(threadId, messageId, artifactId) {
+      const t = threads.find((item) => item.id === threadId);
+      if (!t) return null;
+      const m = t.messages.find((item) => item.id === messageId);
+      if (m) {
+        m.content = removeArtifactFromMessageContent(m.content, messageId, artifactId);
+        t.updatedAt = Date.now();
+      }
+      return { ...t, messages: [...t.messages] };
     },
     async createCodeSession(opts) {
       const s: CodeSession = {

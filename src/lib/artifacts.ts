@@ -115,6 +115,44 @@ export function extractThreadArtifacts(messages: ChatMessage[]): {
   return { allArtifacts, byMessage };
 }
 
+/**
+ * Permanently remove a specific extracted artifact (explicit <xall-artifact>
+ * block or rich fenced code block) from an assistant message's raw markdown.
+ */
+export function removeArtifactFromMessageContent(
+  content: string,
+  messageId: string,
+  artifactId: string,
+): string {
+  const artPrefix = `${messageId}:art:`;
+  const fencePrefix = `${messageId}:fence:`;
+
+  if (artifactId.startsWith(artPrefix)) {
+    const targetIdx = Number.parseInt(artifactId.slice(artPrefix.length), 10);
+    if (!Number.isFinite(targetIdx) || targetIdx < 0) return content;
+    let cur = 0;
+    const next = content.replace(XALL_ARTIFACT_RE, (match) => {
+      const hit = cur === targetIdx;
+      cur += 1;
+      return hit ? "" : match;
+    });
+    return next.replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  if (artifactId.startsWith(fencePrefix)) {
+    const targetFenceIdx = Number.parseInt(artifactId.slice(fencePrefix.length), 10);
+    if (!Number.isFinite(targetFenceIdx) || targetFenceIdx < 1) return content;
+    let fenceIdx = 0;
+    const next = content.replace(FENCE_RE, (match) => {
+      fenceIdx += 1;
+      return fenceIdx === targetFenceIdx ? "" : match;
+    });
+    return next.replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  return content;
+}
+
 export function extensionForArtifact(art: ArtifactItem): string {
   if (art.kind === "html") return "html";
   if (art.kind === "svg") return "svg";

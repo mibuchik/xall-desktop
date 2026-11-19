@@ -1,4 +1,4 @@
-import { Check, Code2, Copy, Download, Eye, Maximize2, Minimize2, X } from "lucide-react";
+import { Check, Code2, Copy, Download, Eye, Maximize2, Minimize2, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { buildSandboxDocument, extensionForArtifact } from "../lib/artifacts";
 import type { UiStrings } from "../lib/i18n";
@@ -12,6 +12,7 @@ interface ArtifactPaneProps {
   theme: AppTheme;
   onSelectVersion: (id: string) => void;
   onSaveFile: (defaultName: string, content: string) => void;
+  onDelete?: (artifact: ArtifactItem) => void;
   onClose: () => void;
 }
 
@@ -22,6 +23,7 @@ export function ArtifactPane({
   theme,
   onSelectVersion,
   onSaveFile,
+  onDelete,
   onClose,
 }: ArtifactPaneProps) {
   const canPreview = artifact.kind !== "code";
@@ -133,6 +135,19 @@ export function ArtifactPane({
           >
             {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </button>
+
+          {onDelete ? (
+            <button
+              type="button"
+              className="btn-ghost"
+              style={{ color: "var(--danger)" }}
+              onClick={() => onDelete(artifact)}
+              title={t.deleteArtifact}
+              aria-label={t.deleteArtifact}
+            >
+              <Trash2 size={14} />
+            </button>
+          ) : null}
 
           <button
             type="button"
