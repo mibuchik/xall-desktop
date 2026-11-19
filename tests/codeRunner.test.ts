@@ -12,10 +12,12 @@ import {
   isBroadRootDir,
   listInstalledSkills,
   listRepoMarkdownArtifacts,
+  normalizeCodeModelSpec,
   parseGitDiffByFile,
   parseSkillFrontmatter,
   readSkillContent,
   resolveSafeRepoPath,
+  stripAnsiOutput,
 } from "../electron/codeRunner";
 
 const tmpDirs: string[] = [];
@@ -193,5 +195,23 @@ describe("codeRunner git diff parser and path guard", () => {
     expect(state.files).toHaveLength(1);
     expect(state.files[0]).toMatchObject({ path: "hello.ts", status: "??", added: 2, removed: 0 });
     expect(state.files[0].diff).toContain("+export const v = 1;");
+  });
+
+  it("normalizes local xall-turbo/ollama model specs with :latest and strips ANSI VT sequences", () => {
+    expect(normalizeCodeModelSpec("xall-turbo/xallmi-lem")).toBe("xall-turbo/xallmi-lem:latest");
+    expect(normalizeCodeModelSpec("xall-turbo/xallmi-lem:latest")).toBe("xall-turbo/xallmi-lem:latest");
+    expect(normalizeCodeModelSpec("xall-turbo/xallbi-ion")).toBe("xall-turbo/xallbi-ion:latest");
+    expect(normalizeCodeModelSpec("xall/xallmi-lem")).toBe("xall-turbo/xallmi-lem:latest");
+    expect(normalizeCodeModelSpec("xall/xallbi-ion")).toBe("xall-turbo/xallbi-ion:latest");
+    expect(normalizeCodeModelSpec("ollama/xallmi-lem#high")).toBe("ollama/xallmi-lem:latest#high");
+    expect(normalizeCodeModelSpec("")).toBe("xall-turbo/xallmi-lem:latest");
+    expect(normalizeCodeModelSpec("openai/gpt-5")).toBe("openai/gpt-5");
+
+    expect(stripAnsiOutput("\u001b[91m\u001b[1mError: \u001b[0mModel unavailable")).toBe(
+      "Error: Model unavailable",
+    );
+    expect(stripAnsiOutput("\u001b[0m\n> build · xallmi-lem:latest\nOK")).toBe(
+      "\n> build · xallmi-lem:latest\nOK",
+    );
   });
 });

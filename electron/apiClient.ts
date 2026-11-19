@@ -71,9 +71,8 @@ const BUILTIN_TOOLS = [
 ];
 
 function mapChatModelToCodeSpec(model: string): string {
-  if (model === "xallbi-ion") return "xall/xallbi-ion";
-  if (model === "xall-auto") return "xall/xall-auto";
-  return "xall/xallmi-lem";
+  if (model === "xallbi-ion") return "xall-turbo/xallbi-ion:latest";
+  return "xall-turbo/xallmi-lem:latest";
 }
 
 function readApiKey(keyPath: string): string | null {

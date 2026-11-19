@@ -84,8 +84,8 @@ interface AgentRunRecord {
 }
 
 const CODE_MODELS: Array<SelectOption<string>> = [
-  { value: "xall-turbo/xallmi-lem", label: "XaLLmi LeM (9B)", description: "xall-turbo · быстрый агент" },
-  { value: "xall-turbo/xallbi-ion", label: "XaLLbi IoN (35B)", description: "xall-turbo · глубокий анализ" },
+  { value: "xall-turbo/xallmi-lem:latest", label: "XaLLmi LeM (9B)", description: "xall-turbo · быстрый агент" },
+  { value: "xall-turbo/xallbi-ion:latest", label: "XaLLbi IoN (35B)", description: "xall-turbo · глубокий анализ" },
 ];
 
 function shortDirName(p: string): string {
@@ -286,7 +286,7 @@ export function CodeWorkspace({
           {
             id: "demo_run_1",
             prompt: "Проверь текущий git diff в electron/apiClient.ts и ArtifactPane.tsx на краевые случаи.",
-            modelSpec: "xall-turbo/xallmi-lem",
+            modelSpec: "xall-turbo/xallmi-lem:latest",
             effort: "high",
             megaThink: false,
             continueSession: false,
@@ -805,9 +805,9 @@ export function CodeWorkspace({
     if (command === "model") {
       const low = args.toLowerCase();
       if (low.includes("ion") || low.includes("35")) {
-        setModelSpec("xall-turbo/xallbi-ion");
+        setModelSpec("xall-turbo/xallbi-ion:latest");
       } else if (low.includes("lem") || low.includes("9")) {
-        setModelSpec("xall-turbo/xallmi-lem");
+        setModelSpec("xall-turbo/xallmi-lem:latest");
       } else {
         setModelSpec((cur) =>
           cur === CODE_MODELS[0].value ? CODE_MODELS[1].value : CODE_MODELS[0].value,

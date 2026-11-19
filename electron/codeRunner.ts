@@ -2,7 +2,7 @@ import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 import type {
   CodeFileDiff,
   CodeFileNode,
@@ -738,6 +738,44 @@ export function resolveXallBin(): string {
   return process.env.XALL_BIN || path.join(os.homedir(), ".local", "bin", "xall");
 }
 
+export function stripAnsiOutput(text: string): string {
+  return stripVTControlCharacters(text);
+}
+
+/**
+ * Normalize XaLL Code CLI model specs so local xall-turbo/ollama IDs always
+ * include a tag (e.g. `:latest`) and legacy `xall/` prefixes map to `xall-turbo/`.
+ */
+export function normalizeCodeModelSpec(spec: string): string {
+  const trimmed = spec.trim();
+  if (!trimmed) return "xall-turbo/xallmi-lem:latest";
+  if (trimmed === "xallmi-lem" || trimmed === "xall-auto" || trimmed === "xall/xall-auto") {
+    return "xall-turbo/xallmi-lem:latest";
+  }
+  if (trimmed === "xallbi-ion") {
+    return "xall-turbo/xallbi-ion:latest";
+  }
+
+  let normalized = trimmed.startsWith("xall/")
+    ? `xall-turbo/${trimmed.slice("xall/".length)}`
+    : trimmed;
+
+  const slashIdx = normalized.indexOf("/");
+  if (slashIdx > 0) {
+    const provider = normalized.slice(0, slashIdx);
+    const modelPart = normalized.slice(slashIdx + 1);
+    if (provider === "xall-turbo" || provider === "ollama") {
+      const hashIdx = modelPart.indexOf("#");
+      const baseName = hashIdx >= 0 ? modelPart.slice(0, hashIdx) : modelPart;
+      const suffix = hashIdx >= 0 ? modelPart.slice(hashIdx) : "";
+      if (baseName && !baseName.includes(":")) {
+        normalized = `${provider}/${baseName}:latest${suffix}`;
+      }
+    }
+  }
+  return normalized;
+}
+
 export class CodeAgentRunner {
   private active = new Map<string, ChildProcessWithoutNullStreams>();
 
@@ -775,6 +813,9 @@ export class CodeAgentRunner {
       return;
     }
 
+    const cwd = dir && fs.existsSync(dir) ? dir : os.homedir();
+    const resolvedModelSpec = normalizeCodeModelSpec(modelSpec);
+
     const args = [
       "--standalone",
       "run",
@@ -787,13 +828,15 @@ export class CodeAgentRunner {
       ...(continueSession ? ["--continue"] : []),
       ...(worktree ? ["--worktree"] : []),
       "-m",
-      modelSpec,
+      resolvedModelSpec,
     ];
 
-    for (const rel of files) {
-      const safe = resolveSafeRepoPath(dir, rel);
-      if (safe && fs.existsSync(safe)) {
-        args.push("--file", safe);
+    if (dir && fs.existsSync(dir)) {
+      for (const rel of files) {
+        const safe = resolveSafeRepoPath(dir, rel);
+        if (safe && fs.existsSync(safe)) {
+          args.push("--file", safe);
+        }
       }
     }
 
@@ -801,16 +844,20 @@ export class CodeAgentRunner {
     args.push(finalPrompt);
 
     const proc = spawn(bin, args, {
-      cwd: dir,
-      env: { ...process.env, PWD: dir, NO_COLOR: "1" },
+      cwd,
+      env: { ...process.env, PWD: cwd, NO_COLOR: "1" },
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.active.set(runId, proc);
 
     proc.stdout.setEncoding("utf-8");
     proc.stderr.setEncoding("utf-8");
-    proc.stdout.on("data", (chunk: string) => onEvent({ runId, type: "stdout", chunk }));
-    proc.stderr.on("data", (chunk: string) => onEvent({ runId, type: "stderr", chunk }));
+    proc.stdout.on("data", (chunk: string) =>
+      onEvent({ runId, type: "stdout", chunk: stripAnsiOutput(chunk) }),
+    );
+    proc.stderr.on("data", (chunk: string) =>
+      onEvent({ runId, type: "stderr", chunk: stripAnsiOutput(chunk) }),
+    );
     proc.on("error", (err) => {
       this.active.delete(runId);
       onEvent({ runId, type: "error", chunk: err.message });
@@ -902,18 +949,23 @@ export class ShellTaskRunner {
     onEvent: (ev: ShellTaskEvent) => void;
   }): void {
     const { taskId, dir, command, onEvent } = params;
+    const cwd = dir && fs.existsSync(dir) ? dir : os.homedir();
     const shellBin = fs.existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
     const proc = spawn(shellBin, ["-lc", command], {
-      cwd: dir,
-      env: { ...process.env, PWD: dir, NO_COLOR: "1" },
+      cwd,
+      env: { ...process.env, PWD: cwd, NO_COLOR: "1" },
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.active.set(taskId, proc);
 
     proc.stdout.setEncoding("utf-8");
     proc.stderr.setEncoding("utf-8");
-    proc.stdout.on("data", (chunk: string) => onEvent({ taskId, type: "stdout", chunk }));
-    proc.stderr.on("data", (chunk: string) => onEvent({ taskId, type: "stderr", chunk }));
+    proc.stdout.on("data", (chunk: string) =>
+      onEvent({ taskId, type: "stdout", chunk: stripAnsiOutput(chunk) }),
+    );
+    proc.stderr.on("data", (chunk: string) =>
+      onEvent({ taskId, type: "stderr", chunk: stripAnsiOutput(chunk) }),
+    );
     proc.on("error", (err) => {
       this.active.delete(taskId);
       onEvent({ taskId, type: "error", chunk: err.message });
@@ -1099,7 +1151,7 @@ export async function runSubagentOnce(params: {
     effort,
     ...(params.worktree ? ["--worktree"] : []),
     "-m",
-    params.modelSpec,
+    normalizeCodeModelSpec(params.modelSpec),
     params.prompt,
   ];
 
@@ -1113,7 +1165,8 @@ export async function runSubagentOnce(params: {
     const MAX_OUT = 24_000;
     const append = (chunk: Buffer) => {
       if (output.length < MAX_OUT) {
-        output += chunk.toString("utf-8").slice(0, MAX_OUT - output.length);
+        const clean = stripAnsiOutput(chunk.toString("utf-8"));
+        output += clean.slice(0, MAX_OUT - output.length);
       }
     };
     proc.stdout.on("data", append);
