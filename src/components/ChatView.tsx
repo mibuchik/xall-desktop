@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { extractThreadArtifacts } from "../lib/artifacts";
+import type { UiStrings } from "../lib/i18n";
 import { renderMarkdownToRawHtml, safeSetHTML } from "../lib/sanitize";
 import type { ArtifactItem, ChatMessage, ChatThread, Project, ToolCallRecord } from "../lib/types";
 import { XaLLMark } from "./XaLLMark";
@@ -35,20 +36,22 @@ function SafeMarkdown({ markdown }: SafeMarkdownProps) {
 }
 
 function ThinkingBlock({
+  t,
   thinking,
   thinkingMs,
   isLive,
 }: {
+  t: UiStrings;
   thinking: string;
   thinkingMs?: number;
   isLive: boolean;
 }) {
   const [open, setOpen] = useState(isLive);
   const label = isLive
-    ? "Thinking..."
+    ? t.thinkingNow
     : thinkingMs
-      ? `Thought for ${(thinkingMs / 1000).toFixed(1)}s`
-      : "Reasoning trace";
+      ? t.thoughtFor((thinkingMs / 1000).toFixed(1))
+      : t.reasoningTrace;
 
   return (
     <div className="think-box">
@@ -69,7 +72,7 @@ function ThinkingBlock({
   );
 }
 
-function ToolCallCard({ tc }: { tc: ToolCallRecord }) {
+function ToolCallCard({ t, tc }: { t: UiStrings; tc: ToolCallRecord }) {
   const [open, setOpen] = useState(false);
   const badgeColor =
     tc.status === "error" ? "var(--danger)" : tc.status === "running" ? "var(--warn)" : "var(--ok)";
@@ -88,17 +91,17 @@ function ToolCallCard({ tc }: { tc: ToolCallRecord }) {
           <span style={{ color: "var(--text-muted)" }}>({tc.serverName})</span>
         </span>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: badgeColor }}>
-          <span>{tc.status}</span>
+          <span>{t.toolStatus[tc.status]}</span>
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </span>
       </button>
       {open ? (
         <div className="tool-card-body">
-          <div>Input</div>
+          <div>{t.toolInput}</div>
           <pre className="scroller">{JSON.stringify(tc.input, null, 2)}</pre>
           {tc.output ? (
             <>
-              <div>Output</div>
+              <div>{t.toolOutput}</div>
               <pre className="scroller">{tc.output}</pre>
             </>
           ) : null}
@@ -108,34 +111,10 @@ function ToolCallCard({ tc }: { tc: ToolCallRecord }) {
   );
 }
 
-const STARTERS = [
-  {
-    icon: Sparkles,
-    title: "Build an interactive artifact",
-    desc: "Generate a live HTML/SVG widget rendered inside the split-pane sandbox.",
-    prompt: "Create an interactive HTML/JS benchmarking calculator comparing latency and tokens/sec as an artifact.",
-  },
-  {
-    icon: Code2,
-    title: "Audit a tricky race condition",
-    desc: "Reason through concurrency, locks, and clean minimal patches with LeM v2.",
-    prompt: "Review how a single-GPU asyncio queue should handle client disconnects during SSE streaming without leaking locks.",
-  },
-  {
-    icon: Layers,
-    title: "Draw a Mermaid architecture diagram",
-    desc: "Visualize services, IPC boundaries, and data flows cleanly offline.",
-    prompt: "Draw a Mermaid flowchart showing Electron main process, preload bridge, XaLL API gateway, and stdio MCP servers.",
-  },
-  {
-    icon: FileCode2,
-    title: "Write a clean Python utility",
-    desc: "Fast production-ready script with full typing and pytest test cases.",
-    prompt: "Write a zero-dependency Python JSONL streaming parser with backpressure and unit tests.",
-  },
-];
+const STARTER_ICONS = [Sparkles, Code2, Layers, FileCode2];
 
 interface ChatViewProps {
+  t: UiStrings;
   thread: ChatThread;
   project?: Project;
   isStreaming: boolean;
@@ -145,6 +124,7 @@ interface ChatViewProps {
 }
 
 export function ChatView({
+  t,
   thread,
   project,
   isStreaming,
@@ -171,11 +151,13 @@ export function ChatView({
     }
   };
 
+  const displayTitle = thread.title === "New chat" ? t.newChat : thread.title;
+
   return (
     <>
       <div className="chat-topbar">
         <div className="chat-topbar-title">
-          <h1>{thread.title}</h1>
+          <h1>{displayTitle}</h1>
           {project ? (
             <span className="chip accent">
               <FolderKanban size={11} />
@@ -186,7 +168,7 @@ export function ChatView({
         <div className="topbar-meta">
           <span>{thread.model}</span>
           <span>·</span>
-          <span>{thread.effort.replace("_", " ")}</span>
+          <span>{t.effortLabels[thread.effort] || thread.effort}</span>
         </div>
       </div>
 
@@ -197,14 +179,11 @@ export function ChatView({
               <div className="hero-emblem">
                 <XaLLMark size={30} />
               </div>
-              <h2>What are we building today?</h2>
-              <p>
-                Local-first reasoning powered by XaLLmi LeM &amp; XaLLbi IoN over XaLL API, with live
-                sandboxed Artifacts, Projects, Code Workspace, and stdio MCP tools.
-              </p>
+              <h2>{t.heroTitle}</h2>
+              <p>{t.heroSubtitle}</p>
               <div className="starter-grid">
-                {STARTERS.map((st) => {
-                  const Icon = st.icon;
+                {t.starters.map((st, idx) => {
+                  const Icon = STARTER_ICONS[idx % STARTER_ICONS.length];
                   return (
                     <button
                       key={st.title}
@@ -255,14 +234,15 @@ export function ChatView({
                     <span className="msg-assistant-avatar">
                       <XaLLMark size={13} />
                     </span>
-                    <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+                    <strong style={{ color: "var(--text-primary)", fontWeight: 560 }}>
                       {msg.model || thread.model}
                     </strong>
-                    {msg.effort ? <span>· {msg.effort.replace("_", " ")}</span> : null}
+                    {msg.effort ? <span>· {t.effortLabels[msg.effort] || msg.effort}</span> : null}
                   </div>
 
                   {msg.thinking ? (
                     <ThinkingBlock
+                      t={t}
                       thinking={msg.thinking}
                       thinkingMs={msg.thinkingMs}
                       isLive={liveThinking}
@@ -272,7 +252,7 @@ export function ChatView({
                   {msg.toolCalls && msg.toolCalls.length > 0 ? (
                     <div className="tool-cards">
                       {msg.toolCalls.map((tc) => (
-                        <ToolCallCard key={tc.id} tc={tc} />
+                        <ToolCallCard key={tc.id} t={t} tc={tc} />
                       ))}
                     </div>
                   ) : null}
@@ -280,7 +260,7 @@ export function ChatView({
                   {cleanMd ? (
                     <SafeMarkdown markdown={cleanMd} />
                   ) : isStreaming && isLast ? (
-                    <div style={{ color: "var(--text-muted)", fontSize: 13 }}>Generating response...</div>
+                    <div style={{ color: "var(--text-muted)", fontSize: 13 }}>{t.generating}</div>
                   ) : null}
 
                   {arts.length > 0 ? (
@@ -298,7 +278,7 @@ export function ChatView({
                           <span className="artifact-chip-meta">
                             <span className="artifact-chip-title">{art.title}</span>
                             <span className="artifact-chip-sub">
-                              {art.kind.toUpperCase()} · v{art.version} · Click to open in sandbox
+                              {art.kind.toUpperCase()} · v{art.version} · {t.artifactOpenHint}
                             </span>
                           </span>
                         </button>
@@ -314,7 +294,7 @@ export function ChatView({
                         onClick={() => void copyMessage(msg)}
                       >
                         {copiedId === msg.id ? <Check size={13} color="var(--ok)" /> : <Copy size={13} />}
-                        {copiedId === msg.id ? "Copied" : "Copy"}
+                        {copiedId === msg.id ? t.copied : t.copy}
                       </button>
                     </div>
                   ) : null}

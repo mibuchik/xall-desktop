@@ -38,6 +38,7 @@ export function defaultSettings(): AppSettings {
     megaThink: false,
     workspaceDir: os.homedir(),
     theme: "warm-charcoal",
+    language: "ru",
   };
 }
 

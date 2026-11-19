@@ -1,46 +1,31 @@
-import { Palette, Plug, Plus, RefreshCw, Server, Terminal, Trash2, X } from "lucide-react";
+import { Globe, Palette, Plug, Plus, RefreshCw, Server, Terminal, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { AppSettings, AppTheme, EffortLevel, McpServerConfig, McpServerStatus } from "../lib/types";
-import { EFFORT_OPTIONS, MODEL_OPTIONS } from "./Composer";
+import type { UiStrings } from "../lib/i18n";
+import type {
+  AppLanguage,
+  AppSettings,
+  AppTheme,
+  EffortLevel,
+  McpServerConfig,
+  McpServerStatus,
+} from "../lib/types";
+import { buildEffortSelectOptions, buildModelSelectOptions } from "./Composer";
+import { SelectMenu } from "./SelectMenu";
 
-const THEME_PRESETS: Array<{
-  id: AppTheme;
-  name: string;
-  desc: string;
-  bg: string;
-  dot: string;
-}> = [
-  {
-    id: "warm-charcoal",
-    name: "Warm Charcoal",
-    desc: "Claude-inspired warm dark charcoal & muted mineral teal",
-    bg: "#1f1e1c",
-    dot: "#6db5be",
-  },
-  {
-    id: "linear-graphite",
-    name: "Linear Graphite",
-    desc: "Pure neutral graphite with whisper-thin hairlines",
-    bg: "#121315",
-    dot: "#6db5be",
-  },
-  {
-    id: "warm-paper",
-    name: "Warm Paper (Light)",
-    desc: "Soft alabaster daylight canvas & warm ink",
-    bg: "#f5f3ee",
-    dot: "#2c7a84",
-  },
-  {
-    id: "system",
-    name: "System",
-    desc: "Automatically follows OS light or dark preference",
-    bg: "linear-gradient(135deg, #1f1e1c 50%, #f5f3ee 50%)",
-    dot: "#6db5be",
-  },
+const THEME_SWATCHES: Array<{ id: AppTheme; bg: string; dot: string }> = [
+  { id: "warm-charcoal", bg: "#1f1e1c", dot: "#6db5be" },
+  { id: "linear-graphite", bg: "#121315", dot: "#6db5be" },
+  { id: "warm-paper", bg: "#f5f3ee", dot: "#2c7a84" },
+  { id: "system", bg: "linear-gradient(135deg, #1f1e1c 50%, #f5f3ee 50%)", dot: "#6db5be" },
+];
+
+const LANGUAGES: Array<{ id: AppLanguage; label: string; sub: string }> = [
+  { id: "ru", label: "Русский", sub: "Интерфейс на русском языке" },
+  { id: "en", label: "English", sub: "English interface" },
 ];
 
 interface SettingsDialogProps {
+  t: UiStrings;
   open: boolean;
   initialTab?: "appearance" | "api" | "mcp" | "quick";
   settings: AppSettings;
@@ -54,6 +39,7 @@ interface SettingsDialogProps {
 }
 
 export function SettingsDialog({
+  t,
   open,
   initialTab = "appearance",
   settings,
@@ -68,10 +54,6 @@ export function SettingsDialog({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [tab, setTab] = useState<"appearance" | "api" | "mcp" | "quick">(initialTab);
 
-  useEffect(() => {
-    if (open) setTab(initialTab);
-  }, [open, initialTab]);
-
   const [apiUrl, setApiUrl] = useState(settings.apiUrl);
   const [keyPath, setKeyPath] = useState(settings.keyPath);
   const [defaultModel, setDefaultModel] = useState(settings.defaultModel);
@@ -82,6 +64,13 @@ export function SettingsDialog({
   const [srvArgs, setSrvArgs] = useState("");
   const [busyMcp, setBusyMcp] = useState(false);
 
+  const modelOptions = buildModelSelectOptions(t);
+  const effortOptions = buildEffortSelectOptions(t);
+
+  useEffect(() => {
+    if (open) setTab(initialTab);
+  }, [open, initialTab]);
+
   useEffect(() => {
     setApiUrl(settings.apiUrl);
     setKeyPath(settings.keyPath);
@@ -89,7 +78,6 @@ export function SettingsDialog({
     setDefaultEffort(settings.defaultEffort);
   }, [settings]);
 
-  // Synchronize React open prop with native dialog.showModal() / close()
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -101,7 +89,6 @@ export function SettingsDialog({
     }
   }, [open]);
 
-  // Hook into native close event, reset returnValue, and install coordinate-based light-dismiss fallback
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -177,7 +164,6 @@ export function SettingsDialog({
   };
 
   return (
-    /* MANDATORY (modern-web-guidance: dialog + light-dismiss-a-dialog): native <dialog closedby="any">, no role="dialog" or aria-modal */
     <dialog
       ref={dialogRef}
       className="xall-dialog"
@@ -185,13 +171,13 @@ export function SettingsDialog({
       aria-labelledby="xall-settings-title"
     >
       <div className="dialog-head">
-        <h2 id="xall-settings-title">XaLL Desktop Settings</h2>
+        <h2 id="xall-settings-title">{t.settingsTitle}</h2>
         <form method="dialog">
           <button
             type="submit"
             value="close"
             className="btn-ghost"
-            aria-label="Close settings"
+            aria-label={t.closeBtn}
             autoFocus
           >
             <X size={16} />
@@ -199,7 +185,7 @@ export function SettingsDialog({
         </form>
       </div>
 
-      <div className="dialog-tabs" role="tablist" aria-label="Settings categories">
+      <div className="dialog-tabs" role="tablist" aria-label={t.settingsTitle}>
         <button
           type="button"
           role="tab"
@@ -208,7 +194,7 @@ export function SettingsDialog({
           onClick={() => setTab("appearance")}
         >
           <Palette size={13} />
-          Appearance
+          {t.tabAppearance}
         </button>
         <button
           type="button"
@@ -218,7 +204,7 @@ export function SettingsDialog({
           onClick={() => setTab("api")}
         >
           <Server size={13} />
-          XaLL API
+          {t.tabApi}
         </button>
         <button
           type="button"
@@ -228,7 +214,7 @@ export function SettingsDialog({
           onClick={() => setTab("mcp")}
         >
           <Plug size={13} />
-          Local MCP ({mcpServers.length})
+          {t.tabMcp} ({mcpServers.length})
         </button>
         <button
           type="button"
@@ -238,35 +224,62 @@ export function SettingsDialog({
           onClick={() => setTab("quick")}
         >
           <Terminal size={13} />
-          Quick Entry (Niri)
+          {t.tabQuick}
         </button>
       </div>
 
       <div className="dialog-body scroller">
         {tab === "appearance" ? (
           <>
-            <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: 13 }}>
-              Choose a surface palette tuned for long reading sessions without glare or halation.
-            </p>
-            <div className="theme-grid">
-              {THEME_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className={`theme-card ${settings.theme === preset.id ? "active" : ""}`}
-                  onClick={() => void onSaveSettings({ theme: preset.id })}
-                >
-                  <span className="theme-swatch" style={{ background: preset.bg }}>
-                    <span className="theme-swatch-dot" style={{ background: preset.dot }} />
-                  </span>
-                  <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                    <strong style={{ fontSize: 13.5, fontWeight: 560 }}>{preset.name}</strong>
-                    <span style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.35 }}>
-                      {preset.desc}
+            <div className="field-group">
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <Globe size={14} color="var(--accent)" />
+                <span className="field-label">{t.languageHeading}</span>
+              </div>
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{t.languageHint}</span>
+              <div className="lang-row">
+                {LANGUAGES.map((lng) => (
+                  <button
+                    key={lng.id}
+                    type="button"
+                    className={`theme-card ${settings.language === lng.id ? "active" : ""}`}
+                    onClick={() => void onSaveSettings({ language: lng.id })}
+                  >
+                    <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                      <strong style={{ fontSize: 13.5, fontWeight: 560 }}>{lng.label}</strong>
+                      <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{lng.sub}</span>
                     </span>
-                  </span>
-                </button>
-              ))}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field-group">
+              <span className="field-label">{t.themeHeading}</span>
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{t.themeHint}</span>
+              <div className="theme-grid">
+                {THEME_SWATCHES.map((swatch) => {
+                  const info = t.themes[swatch.id];
+                  return (
+                    <button
+                      key={swatch.id}
+                      type="button"
+                      className={`theme-card ${settings.theme === swatch.id ? "active" : ""}`}
+                      onClick={() => void onSaveSettings({ theme: swatch.id })}
+                    >
+                      <span className="theme-swatch" style={{ background: swatch.bg }}>
+                        <span className="theme-swatch-dot" style={{ background: swatch.dot }} />
+                      </span>
+                      <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                        <strong style={{ fontSize: 13.5, fontWeight: 560 }}>{info.name}</strong>
+                        <span style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.35 }}>
+                          {info.desc}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </>
         ) : null}
@@ -275,7 +288,7 @@ export function SettingsDialog({
           <>
             <div className="field-group">
               <label className="field-label" htmlFor="cfg-api-url">
-                XaLL API Gateway URL
+                {t.apiUrlLabel}
               </label>
               <input
                 id="cfg-api-url"
@@ -287,7 +300,7 @@ export function SettingsDialog({
 
             <div className="field-group">
               <label className="field-label" htmlFor="cfg-key-path">
-                Local API Key File (read in Electron main process only)
+                {t.apiKeyPathLabel}
               </label>
               <input
                 id="cfg-key-path"
@@ -300,38 +313,26 @@ export function SettingsDialog({
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
               <div className="field-group">
-                <label className="field-label" htmlFor="cfg-model">
-                  Default Model
-                </label>
-                <select
-                  id="cfg-model"
-                  className="field-input"
+                <span className="field-label">{t.defaultModelLabel}</span>
+                <SelectMenu
                   value={defaultModel}
-                  onChange={(e) => setDefaultModel(e.target.value)}
-                >
-                  {MODEL_OPTIONS.map((m) => (
-                    <option key={m.value} value={m.value}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
+                  options={modelOptions}
+                  onChange={setDefaultModel}
+                  ariaLabel={t.defaultModelLabel}
+                  variant="field"
+                  placement="down"
+                />
               </div>
               <div className="field-group">
-                <label className="field-label" htmlFor="cfg-effort">
-                  Default Effort
-                </label>
-                <select
-                  id="cfg-effort"
-                  className="field-input"
+                <span className="field-label">{t.defaultEffortLabel}</span>
+                <SelectMenu
                   value={defaultEffort}
-                  onChange={(e) => setDefaultEffort(e.target.value as EffortLevel)}
-                >
-                  {EFFORT_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
+                  options={effortOptions}
+                  onChange={setDefaultEffort}
+                  ariaLabel={t.defaultEffortLabel}
+                  variant="field"
+                  placement="down"
+                />
               </div>
             </div>
           </>
@@ -341,7 +342,7 @@ export function SettingsDialog({
           <>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
               <span style={{ fontSize: 12, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>
-                Config: {mcpConfigPath}
+                {t.mcpConfigPrefix} {mcpConfigPath}
               </span>
               <button
                 type="button"
@@ -350,15 +351,12 @@ export function SettingsDialog({
                 onClick={() => void onReloadMcp()}
               >
                 <RefreshCw size={13} />
-                Reload all
+                {t.reloadAll}
               </button>
             </div>
 
             {mcpServers.length === 0 ? (
-              <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
-                No local stdio MCP servers registered yet. Add one below (same schema as
-                claude_desktop_config.json).
-              </div>
+              <div style={{ fontSize: 13, color: "var(--text-muted)" }}>{t.noMcpServers}</div>
             ) : (
               mcpServers.map((srv) => (
                 <div key={srv.name} className="mcp-row">
@@ -366,7 +364,7 @@ export function SettingsDialog({
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       <span className={`health-dot ${srv.connected ? "ok" : srv.disabled ? "warn" : "err"}`} />
                       <strong>{srv.name}</strong>
-                      <span className="chip">{srv.tools.length} tools</span>
+                      <span className="chip">{t.mcpToolsCount(srv.tools.length)}</span>
                     </div>
                     <div style={{ display: "flex", gap: 6 }}>
                       <button
@@ -376,7 +374,7 @@ export function SettingsDialog({
                         disabled={busyMcp}
                         onClick={() => void handleToggleMcp(srv)}
                       >
-                        {srv.disabled ? "Enable" : "Disable"}
+                        {srv.disabled ? t.enable : t.disable}
                       </button>
                       <button
                         type="button"
@@ -384,7 +382,7 @@ export function SettingsDialog({
                         style={{ color: "var(--danger)" }}
                         disabled={busyMcp}
                         onClick={() => void onRemoveMcpServer(srv.name)}
-                        aria-label={`Remove MCP server ${srv.name}`}
+                        aria-label={t.removeItem(srv.name)}
                       >
                         <Trash2 size={14} />
                       </button>
@@ -398,9 +396,9 @@ export function SettingsDialog({
                   ) : null}
                   {srv.tools.length > 0 ? (
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-                      {srv.tools.map((t) => (
-                        <span key={t.fullName} className="chip accent" title={t.description}>
-                          {t.name}
+                      {srv.tools.map((tool) => (
+                        <span key={tool.fullName} className="chip accent" title={tool.description}>
+                          {tool.name}
                         </span>
                       ))}
                     </div>
@@ -410,24 +408,24 @@ export function SettingsDialog({
             )}
 
             <div className="mcp-row" style={{ borderStyle: "dashed" }}>
-              <div style={{ fontWeight: 600, fontSize: 13 }}>Add local stdio MCP server</div>
+              <div style={{ fontWeight: 560, fontSize: 13 }}>{t.addMcpTitle}</div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 <input
                   className="field-input"
-                  placeholder="Name (e.g. filesystem)"
+                  placeholder={t.mcpNamePlaceholder}
                   value={srvName}
                   onChange={(e) => setSrvName(e.target.value)}
                 />
                 <input
                   className="field-input"
-                  placeholder="Command (e.g. npx or python3)"
+                  placeholder={t.mcpCmdPlaceholder}
                   value={srvCommand}
                   onChange={(e) => setSrvCommand(e.target.value)}
                 />
               </div>
               <input
                 className="field-input"
-                placeholder="Arguments separated by spaces (e.g. -y @modelcontextprotocol/server-filesystem ~/projects)"
+                placeholder={t.mcpArgsPlaceholder}
                 value={srvArgs}
                 onChange={(e) => setSrvArgs(e.target.value)}
               />
@@ -439,7 +437,7 @@ export function SettingsDialog({
                   onClick={() => void handleAddMcp()}
                 >
                   <Plus size={14} />
-                  Add &amp; connect
+                  {t.addAndConnect}
                 </button>
               </div>
             </div>
@@ -449,8 +447,7 @@ export function SettingsDialog({
         {tab === "quick" ? (
           <>
             <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: 13 }}>
-              Wayland compositors restrict global key grabbing by apps. Bind a native Niri shortcut to
-              summon the floating Quick Entry spotlight bar instantaneously:
+              {t.quickEntryIntro}
             </p>
             <pre
               className="code-viewer"
@@ -462,8 +459,7 @@ binds {
 }`}</code>
             </pre>
             <p style={{ margin: 0, color: "var(--text-muted)", fontSize: 12.5 }}>
-              Press Enter inside Quick Entry to promote your prompt straight into a new streaming XaLL chat,
-              or Esc to hide it.
+              {t.quickEntryHint}
             </p>
           </>
         ) : null}
@@ -472,12 +468,12 @@ binds {
       <div className="dialog-foot">
         <form method="dialog" style={{ display: "inline" }}>
           <button type="submit" value="cancel" className="btn-secondary">
-            Close
+            {t.closeBtn}
           </button>
         </form>
         {tab === "api" ? (
           <button type="button" className="btn-primary" onClick={() => void handleSaveApi()}>
-            Save API settings
+            {t.saveApiSettings}
           </button>
         ) : null}
       </div>

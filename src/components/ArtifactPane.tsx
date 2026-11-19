@@ -1,9 +1,12 @@
 import { Check, Code2, Copy, Download, Eye, Maximize2, Minimize2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { buildSandboxDocument, extensionForArtifact } from "../lib/artifacts";
+import type { UiStrings } from "../lib/i18n";
 import type { AppTheme, ArtifactItem } from "../lib/types";
+import { SelectMenu } from "./SelectMenu";
 
 interface ArtifactPaneProps {
+  t: UiStrings;
   artifact: ArtifactItem;
   versions: ArtifactItem[];
   theme: AppTheme;
@@ -13,6 +16,7 @@ interface ArtifactPaneProps {
 }
 
 export function ArtifactPane({
+  t,
   artifact,
   versions,
   theme,
@@ -56,7 +60,7 @@ export function ArtifactPane({
   return (
     <section
       className={`artifact-pane ${expanded ? "expanded" : ""}`}
-      aria-label={`Artifact: ${artifact.title}`}
+      aria-label={artifact.title}
     >
       <header className="artifact-header">
         <div className="artifact-header-left">
@@ -64,18 +68,13 @@ export function ArtifactPane({
             {artifact.title}
           </span>
           {versions.length > 1 ? (
-            <select
-              className="ctrl-select"
+            <SelectMenu
               value={artifact.id}
-              onChange={(e) => onSelectVersion(e.target.value)}
-              aria-label="Artifact version"
-            >
-              {versions.map((v) => (
-                <option key={v.id} value={v.id}>
-                  v{v.version}
-                </option>
-              ))}
-            </select>
+              options={versions.map((v) => ({ value: v.id, label: `v${v.version}` }))}
+              onChange={onSelectVersion}
+              ariaLabel={t.artifactVersion}
+              placement="down"
+            />
           ) : (
             <span className="chip accent">v{artifact.version}</span>
           )}
@@ -83,14 +82,14 @@ export function ArtifactPane({
 
         <div className="artifact-toolbar">
           {canPreview ? (
-            <div className="segmented" role="group" aria-label="Artifact view mode">
+            <div className="segmented" role="group" aria-label={t.preview}>
               <button
                 type="button"
                 className={viewMode === "preview" ? "active" : ""}
                 onClick={() => setViewMode("preview")}
               >
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                  <Eye size={12} /> Preview
+                  <Eye size={12} /> {t.preview}
                 </span>
               </button>
               <button
@@ -99,7 +98,7 @@ export function ArtifactPane({
                 onClick={() => setViewMode("code")}
               >
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                  <Code2 size={12} /> Code
+                  <Code2 size={12} /> {t.code}
                 </span>
               </button>
             </div>
@@ -109,8 +108,8 @@ export function ArtifactPane({
             type="button"
             className="btn-ghost"
             onClick={() => void handleCopy()}
-            title="Copy source"
-            aria-label="Copy artifact source"
+            title={t.copySource}
+            aria-label={t.copySource}
           >
             {copied ? <Check size={14} color="var(--ok)" /> : <Copy size={14} />}
           </button>
@@ -119,8 +118,8 @@ export function ArtifactPane({
             type="button"
             className="btn-ghost"
             onClick={() => onSaveFile(defaultFilename, artifact.content)}
-            title="Save to file"
-            aria-label="Save artifact to file"
+            title={t.saveToFile}
+            aria-label={t.saveToFile}
           >
             <Download size={14} />
           </button>
@@ -129,8 +128,8 @@ export function ArtifactPane({
             type="button"
             className="btn-ghost"
             onClick={() => setExpanded((prev) => !prev)}
-            title={expanded ? "Restore width" : "Expand pane"}
-            aria-label={expanded ? "Restore artifact width" : "Expand artifact pane"}
+            title={expanded ? t.restoreWidth : t.expandPane}
+            aria-label={expanded ? t.restoreWidth : t.expandPane}
           >
             {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </button>
@@ -139,8 +138,8 @@ export function ArtifactPane({
             type="button"
             className="btn-ghost"
             onClick={onClose}
-            title="Close artifact pane"
-            aria-label="Close artifact pane"
+            title={t.closePane}
+            aria-label={t.closePane}
           >
             <X size={15} />
           </button>
@@ -149,7 +148,6 @@ export function ArtifactPane({
 
       <div className="artifact-body">
         {viewMode === "preview" && canPreview && blobUrl ? (
-          /* Strictly sandboxed iframe: allow-scripts ONLY (no allow-same-origin) */
           <iframe
             className="artifact-iframe"
             sandbox="allow-scripts"

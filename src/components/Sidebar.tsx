@@ -8,9 +8,11 @@ import {
   Terminal,
   Trash2,
 } from "lucide-react";
+import type { UiStrings } from "../lib/i18n";
 import type { ApiHealth, ChatThread, NavTab, Project } from "../lib/types";
 
 interface SidebarProps {
+  t: UiStrings;
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   threads: ChatThread[];
@@ -34,6 +36,7 @@ function shortModelLabel(model: string): string {
 }
 
 export function Sidebar({
+  t,
   activeTab,
   onSelectTab,
   threads,
@@ -52,7 +55,10 @@ export function Sidebar({
   const projectMap = new Map(projects.map((p) => [p.id, p.name]));
   const query = searchQuery.trim().toLowerCase();
   const visibleThreads = query
-    ? threads.filter((t) => t.title.toLowerCase().includes(query))
+    ? threads.filter((item) => {
+        const displayTitle = item.title === "New chat" ? t.newChat : item.title;
+        return displayTitle.toLowerCase().includes(query);
+      })
     : threads;
 
   const dotClass = !health
@@ -64,23 +70,23 @@ export function Sidebar({
         : "err";
 
   const statusText = !health
-    ? "Checking XaLL API..."
+    ? t.checkingApi
     : health.gatewayReachable && health.upstreamReachable
-      ? "XaLL API · Online"
+      ? t.apiOnline
       : health.gatewayReachable
-        ? "Gateway up · GPU busy"
-        : "XaLL API offline";
+        ? t.apiGatewayBusy
+        : t.apiOffline;
 
   return (
-    <aside className="sidebar" aria-label="Workspace navigation">
+    <aside className="sidebar" aria-label={t.workspaceNav}>
       <button type="button" className="new-chat-btn" onClick={onNewChat}>
         <span className="new-chat-icon">
           <SquarePen size={14} strokeWidth={2} />
         </span>
-        <span>New chat</span>
+        <span>{t.newChat}</span>
       </button>
 
-      <div className="nav-tabs" role="tablist" aria-label="Workspace sections">
+      <div className="nav-tabs" role="tablist" aria-label={t.workspaceNav}>
         <button
           type="button"
           role="tab"
@@ -89,7 +95,7 @@ export function Sidebar({
           onClick={() => onSelectTab("chat")}
         >
           <MessageSquare size={14} />
-          Chat
+          {t.tabChat}
         </button>
         <button
           type="button"
@@ -99,7 +105,7 @@ export function Sidebar({
           onClick={() => onSelectTab("projects")}
         >
           <FolderKanban size={14} />
-          Projects
+          {t.tabProjects}
         </button>
         <button
           type="button"
@@ -109,7 +115,7 @@ export function Sidebar({
           onClick={() => onSelectTab("code")}
         >
           <Terminal size={14} />
-          Code
+          {t.tabCode}
         </button>
       </div>
 
@@ -119,25 +125,26 @@ export function Sidebar({
           type="search"
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
-          placeholder="Filter chats..."
-          aria-label="Filter chats"
+          placeholder={t.filterChats}
+          aria-label={t.filterChats}
         />
       </div>
 
-      <div className="sidebar-section-label">Recent chats</div>
+      <div className="sidebar-section-label">{t.recentChats}</div>
 
       <div className="thread-list scroller">
         {visibleThreads.length === 0 ? (
           <div style={{ padding: "12px 8px", fontSize: 12, color: "var(--text-muted)" }}>
-            No matching conversations.
+            {t.noMatchingChats}
           </div>
         ) : (
-          visibleThreads.map((t) => {
-            const projName = t.projectId ? projectMap.get(t.projectId) : null;
+          visibleThreads.map((item) => {
+            const projName = item.projectId ? projectMap.get(item.projectId) : null;
+            const displayTitle = item.title === "New chat" ? t.newChat : item.title;
             return (
               <div
-                key={t.id}
-                className={`thread-item ${t.id === activeThreadId && activeTab === "chat" ? "active" : ""}`}
+                key={item.id}
+                className={`thread-item ${item.id === activeThreadId && activeTab === "chat" ? "active" : ""}`}
               >
                 <button
                   type="button"
@@ -145,14 +152,14 @@ export function Sidebar({
                   style={{ border: 0, background: "transparent", textAlign: "left", padding: 0 }}
                   onClick={() => {
                     onSelectTab("chat");
-                    onSelectThread(t.id);
+                    onSelectThread(item.id);
                   }}
                 >
-                  <span className="thread-title">{t.title}</span>
+                  <span className="thread-title">{displayTitle}</span>
                   <span className="thread-meta">
-                    <span>{shortModelLabel(t.model)}</span>
+                    <span>{shortModelLabel(item.model)}</span>
                     <span>·</span>
-                    <span>{t.effort.replace("_", " ")}</span>
+                    <span>{t.effortLabels[item.effort] || item.effort.replace("_", " ")}</span>
                     {projName ? (
                       <>
                         <span>·</span>
@@ -164,9 +171,9 @@ export function Sidebar({
                 <button
                   type="button"
                   className="thread-delete"
-                  aria-label={`Delete ${t.title}`}
-                  title="Delete chat"
-                  onClick={() => onDeleteThread(t.id)}
+                  aria-label={`${t.deleteChat}: ${displayTitle}`}
+                  title={t.deleteChat}
+                  onClick={() => onDeleteThread(item.id)}
                 >
                   <Trash2 size={13} />
                 </button>
@@ -177,7 +184,7 @@ export function Sidebar({
       </div>
 
       <div className="sidebar-footer">
-        <div className="health-pill" title={health?.error || "Local XaLL API Gateway"}>
+        <div className="health-pill" title={health?.error || "XaLL API"}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
             <span className={`health-dot ${dotClass}`} />
             <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
@@ -189,8 +196,8 @@ export function Sidebar({
             className="btn-ghost"
             style={{ padding: 4 }}
             onClick={onRefreshHealth}
-            aria-label="Refresh XaLL API status"
-            title="Refresh status"
+            aria-label={t.refreshStatus}
+            title={t.refreshStatus}
           >
             <RefreshCw size={13} />
           </button>
@@ -203,10 +210,10 @@ export function Sidebar({
         >
           <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
             <Settings size={14} />
-            Settings &amp; MCP
+            {t.settingsAndMcp}
           </span>
           <span className="chip" style={{ padding: "1px 7px", fontSize: 11 }}>
-            {mcpCount} MCP
+            {mcpCount} {t.mcpUnit}
           </span>
         </button>
       </div>

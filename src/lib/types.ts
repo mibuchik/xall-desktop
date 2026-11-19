@@ -11,6 +11,8 @@ export type NavTab = "chat" | "projects" | "code";
 
 export type AppTheme = "warm-charcoal" | "linear-graphite" | "warm-paper" | "system";
 
+export type AppLanguage = "ru" | "en";
+
 export interface Attachment {
   id: string;
   name: string;
@@ -118,6 +120,7 @@ export interface AppSettings {
   megaThink: boolean;
   workspaceDir: string;
   theme: AppTheme;
+  language: AppLanguage;
 }
 
 export interface ApiHealth {

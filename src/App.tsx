@@ -11,8 +11,10 @@ import { Sidebar } from "./components/Sidebar";
 import { XaLLMark } from "./components/XaLLMark";
 import { extractThreadArtifacts } from "./lib/artifacts";
 import { createBrowserDemoBridge } from "./lib/demoBridge";
+import { getStrings } from "./lib/i18n";
 import type {
   ApiHealth,
+  AppLanguage,
   AppSettings,
   AppTheme,
   ArtifactItem,
@@ -43,11 +45,14 @@ export function App() {
     megaThink: false,
     workspaceDir: "",
     theme: "warm-charcoal",
+    language: "ru",
   });
 
   const [health, setHealth] = useState<ApiHealth | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<"appearance" | "api" | "mcp" | "quick">("appearance");
+  const [demoOpenDropdown, setDemoOpenDropdown] = useState<string | null>(null);
   const [mcpConfigPath, setMcpConfigPath] = useState("~/.config/xall-desktop/mcp.json");
   const [mcpServers, setMcpServers] = useState<McpServerStatus[]>([]);
 
@@ -81,15 +86,28 @@ export function App() {
 
       const urlParams = new URLSearchParams(window.location.search);
       const qTheme = urlParams.get("theme") as AppTheme | null;
-      if (qTheme === "warm-charcoal" || qTheme === "linear-graphite" || qTheme === "warm-paper" || qTheme === "system") {
-        setSettings((prev) => ({ ...prev, theme: qTheme }));
+      const qLang = urlParams.get("lang") as AppLanguage | null;
+      if (qTheme || qLang) {
+        setSettings((prev) => ({
+          ...prev,
+          ...(qTheme === "warm-charcoal" || qTheme === "linear-graphite" || qTheme === "warm-paper" || qTheme === "system"
+            ? { theme: qTheme }
+            : {}),
+          ...(qLang === "ru" || qLang === "en" ? { language: qLang } : {}),
+        }));
       }
       const qTab = urlParams.get("tab");
       if (qTab === "projects" || qTab === "code" || qTab === "chat") {
         setActiveTab(qTab);
       }
-      if (urlParams.get("dialog") === "settings") {
+      const qDialog = urlParams.get("dialog");
+      if (qDialog === "settings" || qDialog === "api" || qDialog === "mcp" || qDialog === "appearance") {
+        setSettingsInitialTab(qDialog === "api" || qDialog === "mcp" ? qDialog : "appearance");
         setSettingsOpen(true);
+      }
+      const qDrop = urlParams.get("openDropdown");
+      if (qDrop) {
+        setDemoOpenDropdown(qDrop);
       }
       setReady(true);
 
@@ -104,15 +122,18 @@ export function App() {
     };
   }, [bridge, refreshHealth, refreshMcp]);
 
-  // Sync selected theme to <html data-theme> and <meta name="color-scheme">
+  // Sync selected theme & language to <html> and <meta name="color-scheme">
   useEffect(() => {
     const theme = settings.theme || "warm-charcoal";
     document.documentElement.dataset.theme = theme;
+    document.documentElement.lang = settings.language || "ru";
     const meta = document.querySelector('meta[name="color-scheme"]');
     if (meta) {
       meta.setAttribute("content", theme === "warm-paper" ? "light" : theme === "system" ? "light dark" : "dark");
     }
-  }, [settings.theme]);
+  }, [settings.theme, settings.language]);
+
+  const t = useMemo(() => getStrings(settings.language), [settings.language]);
 
   // Periodic health poll every 20s while running
   useEffect(() => {
@@ -351,6 +372,7 @@ export function App() {
   if (isQuickMode) {
     return (
       <QuickEntry
+        t={t}
         defaultModel={settings.defaultModel}
         defaultEffort={settings.defaultEffort}
         onPromote={(payload) => void bridge.promoteQuickPrompt(payload)}
@@ -367,7 +389,7 @@ export function App() {
         <div className="titlebar-left">
           <div className="titlebar-brand">
             <XaLLMark size={16} />
-            <span>XaLL Desktop</span>
+            <span>{t.appName}</span>
           </div>
         </div>
 
@@ -377,7 +399,7 @@ export function App() {
               type="button"
               className="win-btn"
               onClick={() => void bridge.windowControl("minimize")}
-              aria-label="Minimize window"
+              aria-label={t.minimize}
             >
               <Minus size={14} />
             </button>
@@ -385,7 +407,7 @@ export function App() {
               type="button"
               className="win-btn"
               onClick={() => void bridge.windowControl("maximize")}
-              aria-label="Maximize window"
+              aria-label={t.maximize}
             >
               <Square size={12} />
             </button>
@@ -393,7 +415,7 @@ export function App() {
               type="button"
               className="win-btn close"
               onClick={() => void bridge.windowControl("close")}
-              aria-label="Close window"
+              aria-label={t.close}
             >
               <X size={14} />
             </button>
@@ -403,6 +425,7 @@ export function App() {
 
       <div className="workspace-body">
         <Sidebar
+          t={t}
           activeTab={activeTab}
           onSelectTab={setActiveTab}
           threads={threads}
@@ -419,15 +442,19 @@ export function App() {
           onDeleteThread={(id) => void handleDeleteThread(id)}
           health={health}
           onRefreshHealth={() => void refreshHealth()}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => {
+            setSettingsInitialTab("appearance");
+            setSettingsOpen(true);
+          }}
           mcpCount={connectedMcpCount}
         />
 
         <main className="main-stage">
           {activeTab === "chat" && activeThread ? (
             <>
-              <section className="chat-column" aria-label="Conversation">
+              <section className="chat-column" aria-label={t.tabChat}>
                 <ChatView
+                  t={t}
                   thread={activeThread}
                   project={activeProject}
                   isStreaming={Boolean(activeStreamId)}
@@ -439,12 +466,14 @@ export function App() {
                   onQuickStarter={(prompt) => void handleSend(prompt, [])}
                 />
                 <Composer
+                  t={t}
                   model={activeThread.model}
                   effort={activeThread.effort}
                   megaThink={activeThread.megaThink}
                   projectId={activeThread.projectId}
                   projects={projects}
                   isStreaming={Boolean(activeStreamId)}
+                  demoOpenDropdown={demoOpenDropdown}
                   onModelChange={(model) => void handleUpdateActiveThread({ model })}
                   onEffortChange={(effort) => void handleUpdateActiveThread({ effort })}
                   onMegaThinkChange={(megaThink) => void handleUpdateActiveThread({ megaThink })}
@@ -458,6 +487,7 @@ export function App() {
 
               {activeArtifact ? (
                 <ArtifactPane
+                  t={t}
                   artifact={activeArtifact}
                   versions={artifactVersions}
                   theme={settings.theme}
@@ -471,6 +501,7 @@ export function App() {
 
           {activeTab === "projects" ? (
             <ProjectsView
+              t={t}
               projects={projects}
               onCreateProject={async (input) => {
                 const created = await bridge.createProject(input);
@@ -505,13 +536,15 @@ export function App() {
           ) : null}
 
           {activeTab === "code" ? (
-            <CodeWorkspace bridge={bridge} initialDir={settings.workspaceDir} />
+            <CodeWorkspace t={t} bridge={bridge} initialDir={settings.workspaceDir} />
           ) : null}
         </main>
       </div>
 
       <SettingsDialog
+        t={t}
         open={settingsOpen}
+        initialTab={settingsInitialTab}
         settings={settings}
         mcpConfigPath={mcpConfigPath}
         mcpServers={mcpServers}

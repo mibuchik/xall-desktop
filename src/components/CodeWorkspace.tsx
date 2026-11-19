@@ -12,15 +12,18 @@ import {
   Terminal,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import type { UiStrings } from "../lib/i18n";
 import type {
   CodeFileNode,
   CodeGitState,
   EffortLevel,
   XaLLDesktopBridge,
 } from "../lib/types";
-import { EFFORT_OPTIONS } from "./Composer";
+import { buildEffortSelectOptions } from "./Composer";
+import { SelectMenu } from "./SelectMenu";
 
 interface CodeWorkspaceProps {
+  t: UiStrings;
   bridge: XaLLDesktopBridge;
   initialDir: string;
 }
@@ -90,7 +93,7 @@ function FileTreeItem({
   );
 }
 
-export function CodeWorkspace({ bridge, initialDir }: CodeWorkspaceProps) {
+export function CodeWorkspace({ t, bridge, initialDir }: CodeWorkspaceProps) {
   const [dir, setDir] = useState(initialDir);
   const [tree, setTree] = useState<CodeFileNode[]>([]);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
@@ -103,9 +106,9 @@ export function CodeWorkspace({ bridge, initialDir }: CodeWorkspaceProps) {
   const [effort, setEffort] = useState<EffortLevel>("high");
   const [megaThink, setMegaThink] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
-  const [consoleLog, setConsoleLog] = useState<string>(
-    "Ready. Select a local repository and run XaLL Code tasks with live diff inspection.\n",
-  );
+  const [consoleLog, setConsoleLog] = useState<string>("");
+
+  const effortOptions = buildEffortSelectOptions(t);
 
   const loadWorkspace = async (targetDir: string) => {
     if (!targetDir) return;
@@ -126,12 +129,12 @@ export function CodeWorkspace({ bridge, initialDir }: CodeWorkspaceProps) {
       if (ev.type === "stdout" || ev.type === "stderr" || ev.type === "error") {
         setConsoleLog((prev) => prev + (ev.chunk || ""));
       } else if (ev.type === "exit") {
-        setConsoleLog((prev) => `${prev}\n[process exited with code ${ev.exitCode ?? 0}]\n`);
+        setConsoleLog((prev) => `${prev}${t.processExited(ev.exitCode ?? 0)}`);
         setActiveRunId(null);
         void loadWorkspace(dir);
       }
     });
-  }, [bridge, dir]);
+  }, [bridge, dir, t]);
 
   const handlePickFolder = async () => {
     const picked = await bridge.pickWorkspaceDir();
@@ -149,14 +152,16 @@ export function CodeWorkspace({ bridge, initialDir }: CodeWorkspaceProps) {
       const res = await bridge.readWorkspaceFile(filePath);
       setFileContent(res.content + (res.truncated ? "\n\n// [truncated at 256 KB]" : ""));
     } catch (err) {
-      setFileContent(`Failed to read file: ${err instanceof Error ? err.message : String(err)}`);
+      setFileContent(`${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
   const handleRunAgent = async () => {
     const clean = prompt.trim();
     if (!clean || activeRunId) return;
-    setConsoleLog(`$ xall run --auto --effort ${effort}${megaThink ? " --mega-think" : ""} -m ${modelSpec}\n> ${clean}\n\n`);
+    setConsoleLog(
+      `$ xall run --auto --effort ${effort}${megaThink ? " --mega-think" : ""} -m ${modelSpec}\n> ${clean}\n\n`,
+    );
     const { runId } = await bridge.runCodeAgent({
       dir,
       prompt: clean,
@@ -171,43 +176,42 @@ export function CodeWorkspace({ bridge, initialDir }: CodeWorkspaceProps) {
     if (!activeRunId) return;
     await bridge.stopCodeAgent(activeRunId);
     setActiveRunId(null);
-    setConsoleLog((prev) => `${prev}\n[stopped by user]\n`);
+    setConsoleLog((prev) => `${prev}${t.stoppedByUser}`);
   };
 
   return (
-    <section className="view-pane" aria-label="Code workspace">
+    <section className="view-pane" aria-label={t.codeTitle}>
       <header className="view-header">
         <div style={{ minWidth: 0 }}>
-          <h1>Code Workspace</h1>
+          <h1>{t.codeTitle}</h1>
           <p style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}>{dir}</p>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           {gitState?.isGitRepo ? (
             <span className="chip accent">
               <GitBranch size={12} />
-              {gitState.branch} ({gitState.statusLines.length} changed)
+              {gitState.branch} ({t.changedCount(gitState.statusLines.length)})
             </span>
           ) : null}
           <button type="button" className="btn-secondary" onClick={() => void loadWorkspace(dir)}>
             <RefreshCw size={14} />
-            Refresh
+            {t.refresh}
           </button>
           <button type="button" className="btn-primary" onClick={() => void handlePickFolder()}>
             <FolderOpen size={14} />
-            Open folder
+            {t.openFolder}
           </button>
         </div>
       </header>
 
       <div className="code-layout">
-        {/* Column 1: File Explorer */}
         <div className="code-col">
           <div className="code-col-head">
-            <span>Files</span>
+            <span>{t.filesHeading}</span>
           </div>
           <div className="scroller" style={{ flex: 1, overflowY: "auto", padding: 8 }}>
             {tree.length === 0 ? (
-              <div style={{ padding: 10, color: "var(--text-muted)", fontSize: 12 }}>No files visible.</div>
+              <div style={{ padding: 10, color: "var(--text-muted)", fontSize: 12 }}>{t.noFilesVisible}</div>
             ) : (
               tree.map((node) => (
                 <FileTreeItem
@@ -222,24 +226,23 @@ export function CodeWorkspace({ bridge, initialDir }: CodeWorkspaceProps) {
           </div>
         </div>
 
-        {/* Column 2: File Viewer / Live Git Diff */}
         <div className="code-col">
           <div className="code-col-head">
-            <span>{centerMode === "diff" ? "Git Status & Diff" : selectedFile || "File Preview"}</span>
+            <span>{centerMode === "diff" ? t.gitStatusAndDiff : selectedFile || t.filePreview}</span>
             <div className="segmented">
               <button
                 type="button"
                 className={centerMode === "diff" ? "active" : ""}
                 onClick={() => setCenterMode("diff")}
               >
-                Git Diff
+                {t.gitDiffTab}
               </button>
               <button
                 type="button"
                 className={centerMode === "file" ? "active" : ""}
                 onClick={() => setCenterMode("file")}
               >
-                File
+                {t.fileTab}
               </button>
             </div>
           </div>
@@ -247,14 +250,14 @@ export function CodeWorkspace({ bridge, initialDir }: CodeWorkspaceProps) {
           {centerMode === "diff" ? (
             <div className="code-viewer scroller">
               {!gitState?.isGitRepo ? (
-                <div style={{ color: "var(--text-muted)" }}>Selected folder is not a Git repository.</div>
+                <div style={{ color: "var(--text-muted)" }}>{t.notGitRepo}</div>
               ) : gitState.statusLines.length === 0 && !gitState.diff ? (
-                <div style={{ color: "var(--ok)" }}>Working tree clean on branch {gitState.branch}.</div>
+                <div style={{ color: "var(--ok)" }}>{t.workingTreeClean(gitState.branch)}</div>
               ) : (
                 <>
                   {gitState.statusLines.length > 0 ? (
                     <div style={{ marginBottom: 14 }}>
-                      <div style={{ color: "var(--text-muted)", marginBottom: 6 }}>Changed files:</div>
+                      <div style={{ color: "var(--text-muted)", marginBottom: 6 }}>{t.changedFilesLabel}</div>
                       {gitState.statusLines.map((line, i) => (
                         <div key={`${line}-${i}`} style={{ color: "var(--accent)" }}>
                           {line}
@@ -283,22 +286,21 @@ export function CodeWorkspace({ bridge, initialDir }: CodeWorkspaceProps) {
             </div>
           ) : (
             <pre className="code-viewer scroller">
-              <code>{fileContent || "Click any file in the explorer to inspect its contents."}</code>
+              <code>{fileContent || t.clickFileHint}</code>
             </pre>
           )}
         </div>
 
-        {/* Column 3: XaLL Code Live Agent Runner */}
         <div className="code-col">
           <div className="code-col-head">
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <Terminal size={13} color="var(--accent)" />
-              XaLL Code Agent
+              {t.codeAgentTitle}
             </span>
-            {activeRunId ? <span className="chip accent">Running</span> : <span className="chip">Idle</span>}
+            {activeRunId ? <span className="chip accent">{t.running}</span> : <span className="chip">{t.idle}</span>}
           </div>
 
-          <pre className="agent-console scroller">{consoleLog}</pre>
+          <pre className="agent-console scroller">{consoleLog || t.codeConsoleReady}</pre>
 
           <div
             style={{
@@ -315,34 +317,24 @@ export function CodeWorkspace({ bridge, initialDir }: CodeWorkspaceProps) {
               style={{ minHeight: 74 }}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Describe a coding task for XaLL Code in this repo..."
-              aria-label="XaLL Code task prompt"
+              placeholder={t.codePromptPlaceholder}
+              aria-label={t.codePromptPlaceholder}
             />
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-              <select
-                className="ctrl-select"
+            <div style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}>
+              <SelectMenu
                 value={modelSpec}
-                onChange={(e) => setModelSpec(e.target.value)}
-                aria-label="Code agent model"
-              >
-                {CODE_MODELS.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="ctrl-select"
+                options={CODE_MODELS}
+                onChange={setModelSpec}
+                ariaLabel={t.modelLabel}
+                placement="up"
+              />
+              <SelectMenu
                 value={effort}
-                onChange={(e) => setEffort(e.target.value as EffortLevel)}
-                aria-label="Code agent effort"
-              >
-                {EFFORT_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                options={effortOptions}
+                onChange={setEffort}
+                ariaLabel={t.effortLabel}
+                placement="up"
+              />
               <button
                 type="button"
                 className={`toggle-pill ${megaThink ? "active" : ""}`}
@@ -360,7 +352,7 @@ export function CodeWorkspace({ bridge, initialDir }: CodeWorkspaceProps) {
                 onClick={() => void handleStopAgent()}
               >
                 <Square size={14} />
-                Stop agent
+                {t.stopAgent}
               </button>
             ) : (
               <button
@@ -370,7 +362,7 @@ export function CodeWorkspace({ bridge, initialDir }: CodeWorkspaceProps) {
                 onClick={() => void handleRunAgent()}
               >
                 <Play size={14} />
-                Run XaLL Code
+                {t.runCodeAgent}
               </button>
             )}
           </div>

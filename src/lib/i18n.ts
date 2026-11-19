@@ -1,0 +1,588 @@
+import type { AppLanguage, AppTheme, EffortLevel } from "./types";
+
+export interface UiStrings {
+  // Titlebar & window controls
+  appName: string;
+  minimize: string;
+  maximize: string;
+  close: string;
+
+  // Sidebar
+  workspaceNav: string;
+  newChat: string;
+  tabChat: string;
+  tabProjects: string;
+  tabCode: string;
+  filterChats: string;
+  recentChats: string;
+  noMatchingChats: string;
+  deleteChat: string;
+  checkingApi: string;
+  apiOnline: string;
+  apiGatewayBusy: string;
+  apiOffline: string;
+  refreshStatus: string;
+  settingsAndMcp: string;
+  mcpUnit: string;
+
+  // Chat view
+  heroTitle: string;
+  heroSubtitle: string;
+  starters: Array<{ title: string; desc: string; prompt: string }>;
+  thinkingNow: string;
+  thoughtFor: (secs: string) => string;
+  reasoningTrace: string;
+  toolInput: string;
+  toolOutput: string;
+  toolStatus: Record<"running" | "done" | "error", string>;
+  generating: string;
+  artifactOpenHint: string;
+  copy: string;
+  copied: string;
+
+  // Composer
+  composerPlaceholder: string;
+  attachFiles: string;
+  modelLabel: string;
+  effortPrefix: string;
+  effortLabel: string;
+  megaThinkTitle: string;
+  projectLabel: string;
+  noProject: string;
+  projectPrefix: string;
+  stopGeneration: string;
+  sendMessage: string;
+  removeItem: (name: string) => string;
+
+  // Models & Efforts
+  modelDescriptions: Record<string, string>;
+  effortLabels: Record<EffortLevel, string>;
+  effortDescriptions: Record<EffortLevel, string>;
+
+  // Artifacts pane
+  preview: string;
+  code: string;
+  copySource: string;
+  saveToFile: string;
+  expandPane: string;
+  restoreWidth: string;
+  closePane: string;
+  artifactVersion: string;
+
+  // Projects view
+  projectsTitle: string;
+  projectsSubtitle: string;
+  newProject: string;
+  noProjectsYet: string;
+  noDescription: string;
+  filesCount: (n: number) => string;
+  startChatInProject: string;
+  saveChanges: string;
+  saved: string;
+  deleteProject: string;
+  projectName: string;
+  projectDescription: string;
+  projectSystemPrompt: string;
+  projectFilesHeading: (n: number) => string;
+  attachLocalFiles: string;
+  noProjectFiles: string;
+  selectOrCreateProject: string;
+  defaultNewProjectName: string;
+  defaultNewProjectDesc: string;
+  defaultNewProjectPrompt: string;
+
+  // Code workspace
+  codeTitle: string;
+  changedCount: (n: number) => string;
+  refresh: string;
+  openFolder: string;
+  filesHeading: string;
+  noFilesVisible: string;
+  gitStatusAndDiff: string;
+  filePreview: string;
+  gitDiffTab: string;
+  fileTab: string;
+  notGitRepo: string;
+  workingTreeClean: (branch: string) => string;
+  changedFilesLabel: string;
+  clickFileHint: string;
+  codeAgentTitle: string;
+  running: string;
+  idle: string;
+  codeConsoleReady: string;
+  codePromptPlaceholder: string;
+  stopAgent: string;
+  runCodeAgent: string;
+  stoppedByUser: string;
+  processExited: (code: number) => string;
+
+  // Settings dialog
+  settingsTitle: string;
+  tabAppearance: string;
+  tabApi: string;
+  tabMcp: string;
+  tabQuick: string;
+  languageHeading: string;
+  languageHint: string;
+  themeHeading: string;
+  themeHint: string;
+  themes: Record<AppTheme, { name: string; desc: string }>;
+  apiUrlLabel: string;
+  apiKeyPathLabel: string;
+  defaultModelLabel: string;
+  defaultEffortLabel: string;
+  saveApiSettings: string;
+  closeBtn: string;
+  mcpConfigPrefix: string;
+  reloadAll: string;
+  noMcpServers: string;
+  mcpToolsCount: (n: number) => string;
+  enable: string;
+  disable: string;
+  addMcpTitle: string;
+  mcpNamePlaceholder: string;
+  mcpCmdPlaceholder: string;
+  mcpArgsPlaceholder: string;
+  addAndConnect: string;
+  quickEntryIntro: string;
+  quickEntryHint: string;
+
+  // Quick Entry
+  quickPlaceholder: string;
+  quickFooterHint: string;
+  quickOpenAction: string;
+}
+
+function ruFilesWord(n: number): string {
+  const mod100 = n % 100;
+  const mod10 = n % 10;
+  if (mod100 >= 11 && mod100 <= 14) return "файлов";
+  if (mod10 === 1) return "файл";
+  if (mod10 >= 2 && mod10 <= 4) return "файла";
+  return "файлов";
+}
+
+function ruToolsWord(n: number): string {
+  const mod100 = n % 100;
+  const mod10 = n % 10;
+  if (mod100 >= 11 && mod100 <= 14) return "инструментов";
+  if (mod10 === 1) return "инструмент";
+  if (mod10 >= 2 && mod10 <= 4) return "инструмента";
+  return "инструментов";
+}
+
+const RU: UiStrings = {
+  appName: "XaLL Desktop",
+  minimize: "Свернуть окно",
+  maximize: "Развернуть окно",
+  close: "Закрыть окно",
+
+  workspaceNav: "Навигация",
+  newChat: "Новый чат",
+  tabChat: "Чат",
+  tabProjects: "Проекты",
+  tabCode: "Код",
+  filterChats: "Поиск чатов...",
+  recentChats: "Недавние чаты",
+  noMatchingChats: "Ничего не найдено.",
+  deleteChat: "Удалить чат",
+  checkingApi: "Проверка XaLL API...",
+  apiOnline: "XaLL API · Онлайн",
+  apiGatewayBusy: "Шлюз активен · GPU занят",
+  apiOffline: "XaLL API недоступен",
+  refreshStatus: "Обновить статус",
+  settingsAndMcp: "Настройки и MCP",
+  mcpUnit: "MCP",
+
+  heroTitle: "Над чем поработаем сегодня?",
+  heroSubtitle:
+    "Локальное рассуждение на XaLLmi LeM и XaLLbi IoN через XaLL API с изолированными Артефактами, Проектами, Code Workspace и stdio MCP.",
+  starters: [
+    {
+      title: "Создать интерактивный артефакт",
+      desc: "Живой HTML/SVG-виджет с предпросмотром прямо в правой песочнице.",
+      prompt: "Сделай интерактивный HTML/JS калькулятор скорости инференса (tok/s и задержка) как артефакт.",
+    },
+    {
+      title: "Разобрать гонку в асинхронном коде",
+      desc: "Найти утечку блокировок и предложить минимальный чистый фикс с LeM v2.",
+      prompt: "Разбери, как правильно освобождать семафор в однопоточной asyncio-очереди GPU при обрыве SSE-клиента.",
+    },
+    {
+      title: "Нарисовать схему в Mermaid",
+      desc: "Визуализировать сервисы, границы IPC и потоки данных полностью оффлайн.",
+      prompt: "Нарисуй Mermaid flowchart: Electron main -> preload -> XaLL API -> локальные stdio MCP серверы.",
+    },
+    {
+      title: "Написать утилиту на Python",
+      desc: "Чистый код с типизацией, защитой от краевых случаев и тестами pytest.",
+      prompt: "Напиши потоковый JSONL-парсер на Python без зависимостей с тестами pytest.",
+    },
+  ],
+  thinkingNow: "Думаю...",
+  thoughtFor: (secs) => `Размышление: ${secs} с`,
+  reasoningTrace: "Ход рассуждений",
+  toolInput: "Входные параметры",
+  toolOutput: "Результат",
+  toolStatus: {
+    running: "выполняется",
+    done: "готово",
+    error: "ошибка",
+  },
+  generating: "Генерация ответа...",
+  artifactOpenHint: "Нажмите, чтобы открыть в песочнице",
+  copy: "Копировать",
+  copied: "Скопировано",
+
+  composerPlaceholder: "Напишите XaLL... (Enter — отправить, Shift+Enter — новая строка, можно перетащить файлы)",
+  attachFiles: "Прикрепить файлы или изображения",
+  modelLabel: "Модель",
+  effortPrefix: "Effort",
+  effortLabel: "Уровень рассуждения (Effort)",
+  megaThinkTitle: "Включить глубокий режим MegaThink",
+  projectLabel: "Контекст проекта",
+  noProject: "Без проекта",
+  projectPrefix: "Проект",
+  stopGeneration: "Остановить генерацию",
+  sendMessage: "Отправить сообщение",
+  removeItem: (name) => `Удалить ${name}`,
+
+  modelDescriptions: {
+    "xallmi-lem": "Быстрая 9B модель для кода и чата",
+    "xallbi-ion": "Глубокая 35B-A3B для сложных задач",
+    "xall-auto": "Автовыбор между LeM и IoN",
+  },
+  effortLabels: {
+    ultra_low: "Ultra Low",
+    low: "Low",
+    advanced: "Advanced",
+    high: "High",
+    mega: "Mega",
+    ultra: "Ultra",
+    over_ultra: "Over Ultra",
+  },
+  effortDescriptions: {
+    ultra_low: "Мгновенный ответ без лишнего обдумывания",
+    low: "Лёгкое рассуждение для простых вопросов",
+    advanced: "Сбалансированная глубина анализа",
+    high: "Рекомендуемый режим для кода и архитектуры",
+    mega: "Глубокая пошаговая проработка",
+    ultra: "Максимальный бюджет на сложные задачи",
+    over_ultra: "Экстремальный поиск решений и верификация",
+  },
+
+  preview: "Превью",
+  code: "Код",
+  copySource: "Копировать исходник",
+  saveToFile: "Сохранить в файл",
+  expandPane: "Развернуть панель",
+  restoreWidth: "Обычная ширина",
+  closePane: "Закрыть панель артефакта",
+  artifactVersion: "Версия артефакта",
+
+  projectsTitle: "Проекты",
+  projectsSubtitle: "Постоянные системные инструкции и локальные файлы знаний, автоматически подключаемые к чатам проекта.",
+  newProject: "Новый проект",
+  noProjectsYet: "Проектов пока нет. Создайте проект, чтобы закрепить инструкции и справочные файлы.",
+  noDescription: "Без описания",
+  filesCount: (n) => `${n} ${ruFilesWord(n)}`,
+  startChatInProject: "Начать чат в проекте",
+  saveChanges: "Сохранить",
+  saved: "Сохранено",
+  deleteProject: "Удалить проект",
+  projectName: "Название проекта",
+  projectDescription: "Описание",
+  projectSystemPrompt: "Системные инструкции",
+  projectFilesHeading: (n) => `Файлы знаний проекта (${n})`,
+  attachLocalFiles: "Добавить файлы",
+  noProjectFiles: "Файлы ещё не прикреплены. Добавьте спецификации, README или исходники, чтобы чаты всегда опирались на них.",
+  selectOrCreateProject: "Выберите или создайте проект для редактирования инструкций и файлов.",
+  defaultNewProjectName: "Новый проект",
+  defaultNewProjectDesc: "Рабочее пространство с отдельными инструкциями и локальными файлами.",
+  defaultNewProjectPrompt: "Отвечай кратко и по делу, сверяйся с прикреплёнными файлами проекта и указывай краевые случаи.",
+
+  codeTitle: "Code Workspace",
+  changedCount: (n) => `изм.: ${n}`,
+  refresh: "Обновить",
+  openFolder: "Открыть папку",
+  filesHeading: "Файлы",
+  noFilesVisible: "Файлы не найдены.",
+  gitStatusAndDiff: "Git Status и Diff",
+  filePreview: "Просмотр файла",
+  gitDiffTab: "Git Diff",
+  fileTab: "Файл",
+  notGitRepo: "Выбранная папка не является Git-репозиторием.",
+  workingTreeClean: (branch) => `Рабочее дерево чистое (ветка ${branch}).`,
+  changedFilesLabel: "Изменённые файлы:",
+  clickFileHint: "Нажмите на любой файл слева, чтобы открыть его содержимое.",
+  codeAgentTitle: "XaLL Code Agent",
+  running: "Работает",
+  idle: "Ожидает",
+  codeConsoleReady: "Готов к работе. Выберите репозиторий и запустите задачу через XaLL Code с живым просмотром Git Diff.\n",
+  codePromptPlaceholder: "Опишите задачу для XaLL Code в этом репозитории...",
+  stopAgent: "Остановить агента",
+  runCodeAgent: "Запустить XaLL Code",
+  stoppedByUser: "\n[остановлено пользователем]\n",
+  processExited: (code) => `\n[процесс завершился с кодом ${code}]\n`,
+
+  settingsTitle: "Настройки XaLL Desktop",
+  tabAppearance: "Внешний вид",
+  tabApi: "XaLL API",
+  tabMcp: "Локальный MCP",
+  tabQuick: "Quick Entry (Niri)",
+  languageHeading: "Язык интерфейса",
+  languageHint: "Применяется мгновенно ко всем вкладкам и меню.",
+  themeHeading: "Цветовая тема",
+  themeHint: "Палитры настроены для комфортного многочасового чтения без засвета и галяции.",
+  themes: {
+    "warm-charcoal": {
+      name: "Warm Charcoal",
+      desc: "Тёплый уголь в стиле Claude и приглушённый минеральный бирюзовый",
+    },
+    "linear-graphite": {
+      name: "Linear Graphite",
+      desc: "Чистый нейтральный графит с тончайшими разделителями",
+    },
+    "warm-paper": {
+      name: "Warm Paper (Светлая)",
+      desc: "Мягкая тёплая бумага и контрастные чернила для дневной работы",
+    },
+    system: {
+      name: "Системная",
+      desc: "Автоматически следует светлой или тёмной схеме ОС",
+    },
+  },
+  apiUrlLabel: "URL шлюза XaLL API",
+  apiKeyPathLabel: "Файл локального ключа API (читается только в main-процессе Electron)",
+  defaultModelLabel: "Модель по умолчанию",
+  defaultEffortLabel: "Уровень Effort по умолчанию",
+  saveApiSettings: "Сохранить настройки API",
+  closeBtn: "Закрыть",
+  mcpConfigPrefix: "Конфиг:",
+  reloadAll: "Перезагрузить все",
+  noMcpServers: "Локальные stdio MCP-серверы пока не добавлены. Формат полностью совместим с claude_desktop_config.json.",
+  mcpToolsCount: (n) => `${n} ${ruToolsWord(n)}`,
+  enable: "Включить",
+  disable: "Выключить",
+  addMcpTitle: "Добавить локальный stdio MCP-сервер",
+  mcpNamePlaceholder: "Имя (например, filesystem)",
+  mcpCmdPlaceholder: "Команда (например, npx или python3)",
+  mcpArgsPlaceholder: "Аргументы через пробел (например, -y @modelcontextprotocol/server-filesystem ~/projects)",
+  addAndConnect: "Добавить и подключить",
+  quickEntryIntro: "Композиторы Wayland ограничивают глобальный перехват клавиш приложениями. Привяжите хоткей в Niri для мгновенного вызова Quick Entry:",
+  quickEntryHint: "Нажмите Enter в Quick Entry, чтобы сразу открыть запрос в новом чате, или Esc чтобы скрыть окно.",
+
+  quickPlaceholder: "Спросите XaLL о чём угодно...",
+  quickFooterHint: "Enter — отправить · Esc — закрыть",
+  quickOpenAction: "Открыть в XaLL Desktop",
+};
+
+const EN: UiStrings = {
+  appName: "XaLL Desktop",
+  minimize: "Minimize window",
+  maximize: "Maximize window",
+  close: "Close window",
+
+  workspaceNav: "Workspace navigation",
+  newChat: "New chat",
+  tabChat: "Chat",
+  tabProjects: "Projects",
+  tabCode: "Code",
+  filterChats: "Filter chats...",
+  recentChats: "Recent chats",
+  noMatchingChats: "No matching conversations.",
+  deleteChat: "Delete chat",
+  checkingApi: "Checking XaLL API...",
+  apiOnline: "XaLL API · Online",
+  apiGatewayBusy: "Gateway up · GPU busy",
+  apiOffline: "XaLL API offline",
+  refreshStatus: "Refresh status",
+  settingsAndMcp: "Settings & MCP",
+  mcpUnit: "MCP",
+
+  heroTitle: "What are we building today?",
+  heroSubtitle:
+    "Local-first reasoning powered by XaLLmi LeM & XaLLbi IoN over XaLL API, with live sandboxed Artifacts, Projects, Code Workspace, and stdio MCP tools.",
+  starters: [
+    {
+      title: "Build an interactive artifact",
+      desc: "Generate a live HTML/SVG widget rendered inside the split-pane sandbox.",
+      prompt: "Create an interactive HTML/JS benchmarking calculator comparing latency and tokens/sec as an artifact.",
+    },
+    {
+      title: "Audit a tricky race condition",
+      desc: "Reason through concurrency, locks, and clean minimal patches with LeM v2.",
+      prompt: "Review how a single-GPU asyncio queue should handle client disconnects during SSE streaming without leaking locks.",
+    },
+    {
+      title: "Draw a Mermaid architecture diagram",
+      desc: "Visualize services, IPC boundaries, and data flows cleanly offline.",
+      prompt: "Draw a Mermaid flowchart showing Electron main process, preload bridge, XaLL API gateway, and stdio MCP servers.",
+    },
+    {
+      title: "Write a clean Python utility",
+      desc: "Fast production-ready script with full typing and pytest test cases.",
+      prompt: "Write a zero-dependency Python JSONL streaming parser with backpressure and unit tests.",
+    },
+  ],
+  thinkingNow: "Thinking...",
+  thoughtFor: (secs) => `Thought for ${secs}s`,
+  reasoningTrace: "Reasoning trace",
+  toolInput: "Input",
+  toolOutput: "Output",
+  toolStatus: {
+    running: "running",
+    done: "done",
+    error: "error",
+  },
+  generating: "Generating response...",
+  artifactOpenHint: "Click to open in sandbox",
+  copy: "Copy",
+  copied: "Copied",
+
+  composerPlaceholder: "Message XaLL... (Enter to send, Shift+Enter for newline, or drop files)",
+  attachFiles: "Attach files or images",
+  modelLabel: "Model",
+  effortPrefix: "Effort",
+  effortLabel: "Reasoning effort",
+  megaThinkTitle: "Enable deep MegaThink reasoning",
+  projectLabel: "Project context",
+  noProject: "No project",
+  projectPrefix: "Project",
+  stopGeneration: "Stop generation",
+  sendMessage: "Send message",
+  removeItem: (name) => `Remove ${name}`,
+
+  modelDescriptions: {
+    "xallmi-lem": "Fast 9B coding and reasoning model",
+    "xallbi-ion": "Deep 35B-A3B model for complex tasks",
+    "xall-auto": "Automatic routing between LeM and IoN",
+  },
+  effortLabels: {
+    ultra_low: "Ultra Low",
+    low: "Low",
+    advanced: "Advanced",
+    high: "High",
+    mega: "Mega",
+    ultra: "Ultra",
+    over_ultra: "Over Ultra",
+  },
+  effortDescriptions: {
+    ultra_low: "Instant answer with minimal overhead",
+    low: "Light reasoning for quick questions",
+    advanced: "Balanced analytical depth",
+    high: "Recommended default for coding tasks",
+    mega: "Deep step-by-step analysis",
+    ultra: "Extended budget for hard problems",
+    over_ultra: "Maximum verification depth",
+  },
+
+  preview: "Preview",
+  code: "Code",
+  copySource: "Copy source",
+  saveToFile: "Save to file",
+  expandPane: "Expand pane",
+  restoreWidth: "Restore width",
+  closePane: "Close artifact pane",
+  artifactVersion: "Artifact version",
+
+  projectsTitle: "Projects",
+  projectsSubtitle: "Reusable system instructions and local knowledge files automatically injected into project chats.",
+  newProject: "New project",
+  noProjectsYet: "No projects yet. Create one to attach persistent instructions and local reference files.",
+  noDescription: "No description",
+  filesCount: (n) => `${n} ${n === 1 ? "file" : "files"}`,
+  startChatInProject: "Start chat in this project",
+  saveChanges: "Save changes",
+  saved: "Saved",
+  deleteProject: "Delete project",
+  projectName: "Project name",
+  projectDescription: "Description",
+  projectSystemPrompt: "Custom system instructions",
+  projectFilesHeading: (n) => `Project knowledge files (${n})`,
+  attachLocalFiles: "Attach local files",
+  noProjectFiles: "No files attached yet. Add specs, READMEs, or source files so every chat stays grounded.",
+  selectOrCreateProject: "Select or create a project to edit instructions and attach files.",
+  defaultNewProjectName: "New Project",
+  defaultNewProjectDesc: "Custom workspace with dedicated instructions and local files.",
+  defaultNewProjectPrompt: "Be concise, verify assumptions against attached project files, and highlight edge cases.",
+
+  codeTitle: "Code Workspace",
+  changedCount: (n) => `${n} changed`,
+  refresh: "Refresh",
+  openFolder: "Open folder",
+  filesHeading: "Files",
+  noFilesVisible: "No files visible.",
+  gitStatusAndDiff: "Git Status & Diff",
+  filePreview: "File Preview",
+  gitDiffTab: "Git Diff",
+  fileTab: "File",
+  notGitRepo: "Selected folder is not a Git repository.",
+  workingTreeClean: (branch) => `Working tree clean on branch ${branch}.`,
+  changedFilesLabel: "Changed files:",
+  clickFileHint: "Click any file in the explorer to inspect its contents.",
+  codeAgentTitle: "XaLL Code Agent",
+  running: "Running",
+  idle: "Idle",
+  codeConsoleReady: "Ready. Select a local repository and run XaLL Code tasks with live diff inspection.\n",
+  codePromptPlaceholder: "Describe a coding task for XaLL Code in this repo...",
+  stopAgent: "Stop agent",
+  runCodeAgent: "Run XaLL Code",
+  stoppedByUser: "\n[stopped by user]\n",
+  processExited: (code) => `\n[process exited with code ${code}]\n`,
+
+  settingsTitle: "XaLL Desktop Settings",
+  tabAppearance: "Appearance",
+  tabApi: "XaLL API",
+  tabMcp: "Local MCP",
+  tabQuick: "Quick Entry (Niri)",
+  languageHeading: "Interface language",
+  languageHint: "Applies immediately across all tabs and menus.",
+  themeHeading: "Color theme",
+  themeHint: "Palettes tuned for long reading sessions without glare or halation.",
+  themes: {
+    "warm-charcoal": {
+      name: "Warm Charcoal",
+      desc: "Claude-inspired warm dark charcoal & muted mineral teal",
+    },
+    "linear-graphite": {
+      name: "Linear Graphite",
+      desc: "Pure neutral graphite with whisper-thin hairlines",
+    },
+    "warm-paper": {
+      name: "Warm Paper (Light)",
+      desc: "Soft alabaster daylight canvas & warm ink",
+    },
+    system: {
+      name: "System",
+      desc: "Automatically follows OS light or dark preference",
+    },
+  },
+  apiUrlLabel: "XaLL API Gateway URL",
+  apiKeyPathLabel: "Local API Key File (read in Electron main process only)",
+  defaultModelLabel: "Default Model",
+  defaultEffortLabel: "Default Effort",
+  saveApiSettings: "Save API settings",
+  closeBtn: "Close",
+  mcpConfigPrefix: "Config:",
+  reloadAll: "Reload all",
+  noMcpServers: "No local stdio MCP servers registered yet. Same schema as claude_desktop_config.json.",
+  mcpToolsCount: (n) => `${n} ${n === 1 ? "tool" : "tools"}`,
+  enable: "Enable",
+  disable: "Disable",
+  addMcpTitle: "Add local stdio MCP server",
+  mcpNamePlaceholder: "Name (e.g. filesystem)",
+  mcpCmdPlaceholder: "Command (e.g. npx or python3)",
+  mcpArgsPlaceholder: "Arguments separated by spaces (e.g. -y @modelcontextprotocol/server-filesystem ~/projects)",
+  addAndConnect: "Add & connect",
+  quickEntryIntro: "Wayland compositors restrict global key grabbing by apps. Bind a native Niri shortcut to summon Quick Entry instantaneously:",
+  quickEntryHint: "Press Enter inside Quick Entry to promote your prompt straight into a new streaming XaLL chat, or Esc to hide it.",
+
+  quickPlaceholder: "Ask XaLL anything...",
+  quickFooterHint: "Enter to ask · Esc to dismiss",
+  quickOpenAction: "Open in XaLL Desktop",
+};
+
+export function getStrings(lang: AppLanguage | undefined): UiStrings {
+  return lang === "en" ? EN : RU;
+}

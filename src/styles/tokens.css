@@ -1193,25 +1193,179 @@ button {
   min-width: 0;
 }
 
-/* Borderless ghost controls inside composer to eliminate visual clutter */
-.ctrl-select {
-  background: transparent;
-  border: 1px solid transparent;
+/* Custom Top-Layer Popover Select (replaces broken Electron 35 Wayland native <select> xdg_popup) */
+.select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   border-radius: 8px;
-  padding: 5px 8px;
   font-size: 12.5px;
-  color: var(--text-secondary);
-  transition: background 120ms ease, color 120ms ease;
+  line-height: 1.3;
+  max-width: 240px;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.ctrl-select:hover {
+.select-trigger.ghost {
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 5px 8px;
+  color: var(--text-secondary);
+}
+
+.select-trigger.ghost:hover,
+.select-trigger.ghost.open {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.ctrl-select option {
+.select-trigger.field {
+  width: 100%;
+  max-width: none;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 9px 12px;
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.select-trigger.field:hover,
+.select-trigger.field.open {
+  border-color: var(--border-strong);
+  background: var(--bg-surface);
+}
+
+.select-trigger-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.select-trigger-prefix {
+  color: var(--text-muted);
+}
+
+.select-chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform 140ms ease;
+}
+
+.select-chevron.rotated {
+  transform: rotate(180deg);
+}
+
+/* Popover panel: closed by default, flex column only when :popover-open */
+[popover].pop-panel {
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
   background: var(--bg-surface);
   color: var(--text-primary);
+  padding: 5px;
+  min-width: 215px;
+  max-width: min(310px, calc(100vw - 24px));
+  max-height: min(420px, calc(100vh - 24px));
+  overflow-y: auto;
+  box-shadow: var(--shadow-modal);
+}
+
+[popover].pop-panel:is(:popover-open, .\:popover-open) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* MANDATORY (modern-web-guidance: viewport-aware-dropdowns):
+   gate inset: auto + margin + position-area strictly inside @supports */
+@supports (position-area: block-end) {
+  [popover].pop-panel {
+    inset: auto;
+    margin: 0;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+
+  [popover].pop-panel.pop-down-start {
+    position-area: block-end span-inline-end;
+    margin-block-start: 6px;
+  }
+
+  [popover].pop-panel.pop-down-end {
+    position-area: block-end span-inline-start;
+    margin-block-start: 6px;
+  }
+
+  [popover].pop-panel.pop-up-start {
+    position-area: block-start span-inline-end;
+    margin-block-end: 6px;
+  }
+
+  [popover].pop-panel.pop-up-end {
+    position-area: block-start span-inline-start;
+    margin-block-end: 6px;
+  }
+}
+
+.pop-item {
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  padding: 6px 10px;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  transition: background 100ms ease;
+}
+
+.pop-item:hover,
+.pop-item:focus-visible {
+  background: var(--bg-hover);
+  outline: none;
+}
+
+.pop-item.active {
+  background: var(--accent-soft);
+}
+
+.pop-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.pop-item-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pop-item.active .pop-item-title {
+  color: var(--accent);
+}
+
+.pop-item-desc {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+
+.pop-item-check {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.lang-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
 }
 
 .toggle-pill {

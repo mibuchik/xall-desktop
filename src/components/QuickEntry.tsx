@@ -1,20 +1,26 @@
 import { ArrowUp } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
+import type { UiStrings } from "../lib/i18n";
 import type { EffortLevel } from "../lib/types";
-import { EFFORT_OPTIONS, MODEL_OPTIONS } from "./Composer";
+import { buildEffortSelectOptions, buildModelSelectOptions } from "./Composer";
+import { SelectMenu } from "./SelectMenu";
 import { XaLLMark } from "./XaLLMark";
 
 interface QuickEntryProps {
+  t: UiStrings;
   defaultModel: string;
   defaultEffort: EffortLevel;
   onPromote: (payload: { prompt: string; model: string; effort: EffortLevel }) => void;
   onClose: () => void;
 }
 
-export function QuickEntry({ defaultModel, defaultEffort, onPromote, onClose }: QuickEntryProps) {
+export function QuickEntry({ t, defaultModel, defaultEffort, onPromote, onClose }: QuickEntryProps) {
   const [prompt, setPrompt] = useState("");
   const [model, setModel] = useState(defaultModel);
   const [effort, setEffort] = useState<EffortLevel>(defaultEffort);
+
+  const modelOptions = buildModelSelectOptions(t);
+  const effortOptions = buildEffortSelectOptions(t);
 
   const submit = () => {
     const clean = prompt.trim();
@@ -42,49 +48,40 @@ export function QuickEntry({ defaultModel, defaultEffort, onPromote, onClose }: 
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Ask XaLL anything..."
+          placeholder={t.quickPlaceholder}
           autoFocus
-          aria-label="Quick Entry prompt"
+          aria-label={t.quickPlaceholder}
         />
         <button
           type="button"
           className="send-btn"
           onClick={submit}
           disabled={!prompt.trim()}
-          aria-label="Open in XaLL Desktop"
+          aria-label={t.quickOpenAction}
         >
           <ArrowUp size={16} strokeWidth={2.4} />
         </button>
       </div>
 
       <div className="quick-foot">
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <select
-            className="ctrl-select"
+        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <SelectMenu
             value={model}
-            onChange={(e) => setModel(e.target.value)}
-            aria-label="Quick Entry model"
-          >
-            {MODEL_OPTIONS.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-          <select
-            className="ctrl-select"
+            options={modelOptions}
+            onChange={setModel}
+            ariaLabel={t.modelLabel}
+            placement="up"
+          />
+          <SelectMenu
             value={effort}
-            onChange={(e) => setEffort(e.target.value as EffortLevel)}
-            aria-label="Quick Entry effort"
-          >
-            {EFFORT_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+            options={effortOptions}
+            onChange={setEffort}
+            ariaLabel={t.effortLabel}
+            prefix={t.effortPrefix}
+            placement="up"
+          />
         </div>
-        <span>Enter to ask · Esc to dismiss</span>
+        <span>{t.quickFooterHint}</span>
       </div>
     </div>
   );

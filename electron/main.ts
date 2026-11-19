@@ -134,7 +134,7 @@ function createQuickWindow(): BrowserWindow {
   const iconFile = brandIconPath(192);
   const win = new BrowserWindow({
     width: 720,
-    height: 152,
+    height: 176,
     frame: false,
     resizable: false,
     alwaysOnTop: true,

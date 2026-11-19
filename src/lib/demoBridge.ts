@@ -109,6 +109,7 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     megaThink: false,
     workspaceDir: "~/projects/xall-desktop",
     theme: "warm-charcoal",
+    language: "ru",
   };
 
   let projects: Project[] = [

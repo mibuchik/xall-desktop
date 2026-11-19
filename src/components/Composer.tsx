@@ -1,30 +1,50 @@
 import { ArrowUp, BrainCircuit, Paperclip, Square, X } from "lucide-react";
 import { useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
+import type { UiStrings } from "../lib/i18n";
 import type { Attachment, EffortLevel, Project } from "../lib/types";
+import { SelectMenu, type SelectOption } from "./SelectMenu";
 
 export const MODEL_OPTIONS = [
   { value: "xallmi-lem", label: "XaLLmi LeM (9B)" },
   { value: "xallbi-ion", label: "XaLLbi IoN (35B)" },
-  { value: "xall-auto", label: "XaLL Auto Router" },
+  { value: "xall-auto", label: "XaLL Auto" },
 ];
 
-export const EFFORT_OPTIONS: Array<{ value: EffortLevel; label: string }> = [
-  { value: "ultra_low", label: "Ultra Low" },
-  { value: "low", label: "Low" },
-  { value: "advanced", label: "Advanced" },
-  { value: "high", label: "High" },
-  { value: "mega", label: "Mega" },
-  { value: "ultra", label: "Ultra" },
-  { value: "over_ultra", label: "Over Ultra" },
+export const EFFORT_KEYS: EffortLevel[] = [
+  "ultra_low",
+  "low",
+  "advanced",
+  "high",
+  "mega",
+  "ultra",
+  "over_ultra",
 ];
+
+export function buildModelSelectOptions(t: UiStrings): Array<SelectOption<string>> {
+  return MODEL_OPTIONS.map((m) => ({
+    value: m.value,
+    label: m.label,
+    description: t.modelDescriptions[m.value],
+  }));
+}
+
+export function buildEffortSelectOptions(t: UiStrings): Array<SelectOption<EffortLevel>> {
+  return EFFORT_KEYS.map((key) => ({
+    value: key,
+    label: t.effortLabels[key],
+    description: t.effortDescriptions[key],
+  }));
+}
 
 interface ComposerProps {
+  t: UiStrings;
   model: string;
   effort: EffortLevel;
   megaThink: boolean;
   projectId: string | null;
   projects: Project[];
   isStreaming: boolean;
+  demoOpenDropdown?: string | null;
   onModelChange: (model: string) => void;
   onEffortChange: (effort: EffortLevel) => void;
   onMegaThinkChange: (next: boolean) => void;
@@ -54,12 +74,14 @@ async function readBrowserFile(file: File): Promise<Attachment> {
 }
 
 export function Composer({
+  t,
   model,
   effort,
   megaThink,
   projectId,
   projects,
   isStreaming,
+  demoOpenDropdown,
   onModelChange,
   onEffortChange,
   onMegaThinkChange,
@@ -71,6 +93,17 @@ export function Composer({
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dragging, setDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const modelOptions = buildModelSelectOptions(t);
+  const effortOptions = buildEffortSelectOptions(t);
+  const projectOptions: Array<SelectOption<string>> = [
+    { value: "", label: t.noProject },
+    ...projects.map((p) => ({
+      value: p.id,
+      label: p.name,
+      description: p.description || undefined,
+    })),
+  ];
 
   const submit = () => {
     const trimmed = text.trim();
@@ -124,7 +157,7 @@ export function Composer({
                   type="button"
                   style={{ border: 0, background: "transparent", padding: 0, display: "inline-flex" }}
                   onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
-                  aria-label={`Remove ${att.name}`}
+                  aria-label={t.removeItem(att.name)}
                 >
                   <X size={12} />
                 </button>
@@ -139,8 +172,8 @@ export function Composer({
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
           rows={2}
-          placeholder="Message XaLL... (Enter to send, Shift+Enter for newline, or drop files)"
-          aria-label="Message input"
+          placeholder={t.composerPlaceholder}
+          aria-label={t.sendMessage}
         />
 
         <div className="composer-bar">
@@ -156,63 +189,51 @@ export function Composer({
               type="button"
               className="btn-ghost"
               onClick={() => fileInputRef.current?.click()}
-              title="Attach files or images"
-              aria-label="Attach files or images"
+              title={t.attachFiles}
+              aria-label={t.attachFiles}
             >
               <Paperclip size={14} />
             </button>
 
-            <select
-              className="ctrl-select"
+            <SelectMenu
               value={model}
-              onChange={(e) => onModelChange(e.target.value)}
-              aria-label="Model"
-            >
-              {MODEL_OPTIONS.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
+              options={modelOptions}
+              onChange={onModelChange}
+              ariaLabel={t.modelLabel}
+              placement="up"
+              defaultOpen={demoOpenDropdown === "model"}
+            />
 
-            <select
-              className="ctrl-select"
+            <SelectMenu
               value={effort}
-              onChange={(e) => onEffortChange(e.target.value as EffortLevel)}
-              aria-label="Reasoning effort"
-            >
-              {EFFORT_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  Effort: {opt.label}
-                </option>
-              ))}
-            </select>
+              options={effortOptions}
+              onChange={onEffortChange}
+              ariaLabel={t.effortLabel}
+              prefix={t.effortPrefix}
+              placement="up"
+              defaultOpen={demoOpenDropdown === "effort"}
+            />
 
             <button
               type="button"
               className={`toggle-pill ${megaThink ? "active" : ""}`}
               onClick={() => onMegaThinkChange(!megaThink)}
               aria-pressed={megaThink}
-              title="Enable deep MegaThink reasoning"
+              title={t.megaThinkTitle}
             >
               <BrainCircuit size={13} />
               MegaThink
             </button>
 
             {projects.length > 0 ? (
-              <select
-                className="ctrl-select"
+              <SelectMenu
                 value={projectId || ""}
-                onChange={(e) => onProjectChange(e.target.value || null)}
-                aria-label="Project context"
-              >
-                <option value="">No project</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    Project: {p.name}
-                  </option>
-                ))}
-              </select>
+                options={projectOptions}
+                onChange={(val) => onProjectChange(val || null)}
+                ariaLabel={t.projectLabel}
+                prefix={projectId ? t.projectPrefix : undefined}
+                placement="up"
+              />
             ) : null}
           </div>
 
@@ -221,8 +242,8 @@ export function Composer({
               type="button"
               className="send-btn stop"
               onClick={onStop}
-              aria-label="Stop generation"
-              title="Stop generation"
+              aria-label={t.stopGeneration}
+              title={t.stopGeneration}
             >
               <Square size={14} fill="currentColor" />
             </button>
@@ -232,8 +253,8 @@ export function Composer({
               className="send-btn"
               onClick={submit}
               disabled={!text.trim() && attachments.length === 0}
-              aria-label="Send message"
-              title="Send message"
+              aria-label={t.sendMessage}
+              title={t.sendMessage}
             >
               <ArrowUp size={16} strokeWidth={2.4} />
             </button>

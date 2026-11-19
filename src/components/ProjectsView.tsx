@@ -1,8 +1,10 @@
 import { FileText, FolderKanban, MessageSquarePlus, Plus, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import type { UiStrings } from "../lib/i18n";
 import type { Project } from "../lib/types";
 
 interface ProjectsViewProps {
+  t: UiStrings;
   projects: Project[];
   onCreateProject: (input: { name: string; description: string; systemPrompt: string }) => Promise<Project>;
   onUpdateProject: (
@@ -16,6 +18,7 @@ interface ProjectsViewProps {
 }
 
 export function ProjectsView({
+  t,
   projects,
   onCreateProject,
   onUpdateProject,
@@ -47,9 +50,9 @@ export function ProjectsView({
 
   const handleCreate = async () => {
     const created = await onCreateProject({
-      name: "New Project",
-      description: "Custom workspace with dedicated instructions and local files.",
-      systemPrompt: "Be concise, verify assumptions against attached project files, and highlight edge cases.",
+      name: t.defaultNewProjectName,
+      description: t.defaultNewProjectDesc,
+      systemPrompt: t.defaultNewProjectPrompt,
     });
     setSelectedId(created.id);
   };
@@ -62,15 +65,15 @@ export function ProjectsView({
   };
 
   return (
-    <section className="view-pane" aria-label="Projects workspace">
+    <section className="view-pane" aria-label={t.projectsTitle}>
       <header className="view-header">
         <div>
-          <h1>Projects</h1>
-          <p>Reusable system instructions and local knowledge files automatically injected into project chats.</p>
+          <h1>{t.projectsTitle}</h1>
+          <p>{t.projectsSubtitle}</p>
         </div>
         <button type="button" className="btn-primary" onClick={() => void handleCreate()}>
           <Plus size={15} />
-          New project
+          {t.newProject}
         </button>
       </header>
 
@@ -78,7 +81,7 @@ export function ProjectsView({
         <div className="projects-list-col scroller">
           {projects.length === 0 ? (
             <div style={{ padding: 12, color: "var(--text-muted)", fontSize: 13 }}>
-              No projects yet. Create one to attach persistent instructions and local reference files.
+              {t.noProjectsYet}
             </div>
           ) : (
             projects.map((proj) => (
@@ -93,10 +96,10 @@ export function ProjectsView({
                   {proj.name}
                 </span>
                 <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                  {proj.description || "No description"}
+                  {proj.description || t.noDescription}
                 </span>
                 <span style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
-                  {proj.files.length} knowledge {proj.files.length === 1 ? "file" : "files"}
+                  {t.filesCount(proj.files.length)}
                 </span>
               </button>
             ))
@@ -113,18 +116,18 @@ export function ProjectsView({
                   onClick={() => onStartChatInProject(selected.id)}
                 >
                   <MessageSquarePlus size={15} />
-                  Start chat in this project
+                  {t.startChatInProject}
                 </button>
                 <div style={{ display: "flex", gap: 8 }}>
                   <button type="button" className="btn-secondary" onClick={() => void handleSave()}>
-                    {savedFlag ? "Saved" : "Save changes"}
+                    {savedFlag ? t.saved : t.saveChanges}
                   </button>
                   <button
                     type="button"
                     className="btn-ghost"
                     style={{ color: "var(--danger)" }}
                     onClick={() => void onDeleteProject(selected.id)}
-                    aria-label="Delete project"
+                    aria-label={t.deleteProject}
                   >
                     <Trash2 size={15} />
                   </button>
@@ -133,7 +136,7 @@ export function ProjectsView({
 
               <div className="field-group">
                 <label className="field-label" htmlFor="proj-name">
-                  Project name
+                  {t.projectName}
                 </label>
                 <input
                   id="proj-name"
@@ -145,7 +148,7 @@ export function ProjectsView({
 
               <div className="field-group">
                 <label className="field-label" htmlFor="proj-desc">
-                  Description
+                  {t.projectDescription}
                 </label>
                 <input
                   id="proj-desc"
@@ -157,7 +160,7 @@ export function ProjectsView({
 
               <div className="field-group">
                 <label className="field-label" htmlFor="proj-sys">
-                  Custom system instructions
+                  {t.projectSystemPrompt}
                 </label>
                 <textarea
                   id="proj-sys"
@@ -170,14 +173,14 @@ export function ProjectsView({
 
               <div className="field-group">
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <span className="field-label">Project knowledge files ({selected.files.length})</span>
+                  <span className="field-label">{t.projectFilesHeading(selected.files.length)}</span>
                   <button
                     type="button"
                     className="btn-secondary"
                     onClick={() => void onPickFiles(selected.id)}
                   >
                     <Upload size={14} />
-                    Attach local files
+                    {t.attachLocalFiles}
                   </button>
                 </div>
 
@@ -191,8 +194,7 @@ export function ProjectsView({
                       fontSize: 12.5,
                     }}
                   >
-                    No files attached yet. Add specs, READMEs, or source files so every chat in this project
-                    stays grounded in your codebase.
+                    {t.noProjectFiles}
                   </div>
                 ) : (
                   <div className="file-chip-list">
@@ -208,7 +210,7 @@ export function ProjectsView({
                           className="btn-ghost"
                           style={{ padding: 2 }}
                           onClick={() => void onRemoveFile(selected.id, f.id)}
-                          aria-label={`Remove ${f.name}`}
+                          aria-label={t.removeItem(f.name)}
                         >
                           <X size={12} />
                         </button>
@@ -220,7 +222,7 @@ export function ProjectsView({
             </>
           ) : (
             <div style={{ color: "var(--text-muted)", fontSize: 13 }}>
-              Select or create a project to edit instructions and attach files.
+              {t.selectOrCreateProject}
             </div>
           )}
         </div>
