@@ -13,6 +13,7 @@ import {
   listInstalledSkills,
   listRepoMarkdownArtifacts,
   normalizeCodeModelSpec,
+  parseCodeRunJsonLine,
   parseGitDiffByFile,
   parseSkillFrontmatter,
   readSkillContent,
@@ -213,5 +214,66 @@ describe("codeRunner git diff parser and path guard", () => {
     expect(stripAnsiOutput("\u001b[0m\n> build · xallmi-lem:latest\nOK")).toBe(
       "\n> build · xallmi-lem:latest\nOK",
     );
+  });
+
+  it("parses xall run --format json NDJSON lines into reasoning, tool, answer, error, and stdout fallback", () => {
+    const rEv = parseCodeRunJsonLine(
+      JSON.stringify({
+        type: "reasoning",
+        part: { text: "Checking package.json first.\n", time: { start: 1000, end: 1850 } },
+      }),
+      "run_1",
+    );
+    expect(rEv).toEqual([
+      { runId: "run_1", type: "reasoning", chunk: "Checking package.json first.", thinkingMs: 850 },
+    ]);
+
+    const tEv = parseCodeRunJsonLine(
+      JSON.stringify({
+        type: "tool_use",
+        part: {
+          id: "call_1",
+          tool: "read",
+          state: {
+            status: "completed",
+            input: { path: "package.json" },
+            output: "name: xall-desktop",
+            title: "read",
+            time: { start: 2000, end: 2040 },
+          },
+        },
+      }),
+      "run_1",
+    );
+    expect(tEv).toHaveLength(1);
+    expect(tEv[0]).toMatchObject({
+      runId: "run_1",
+      type: "tool",
+      chunk: "[read] package.json\n",
+      toolStep: {
+        id: "call_1",
+        tool: "read",
+        status: "completed",
+        durationMs: 40,
+      },
+    });
+
+    const aEv = parseCodeRunJsonLine(
+      JSON.stringify({ type: "text", part: { text: "Привет! Чем займёмся?" } }),
+      "run_1",
+    );
+    expect(aEv).toEqual([{ runId: "run_1", type: "answer", chunk: "Привет! Чем займёмся?" }]);
+
+    const eEv = parseCodeRunJsonLine(
+      JSON.stringify({ type: "error", error: { message: "Model unavailable" } }),
+      "run_1",
+    );
+    expect(eEv).toEqual([{ runId: "run_1", type: "error", chunk: "Model unavailable" }]);
+
+    expect(parseCodeRunJsonLine(JSON.stringify({ type: "step_start" }), "run_1")).toEqual([]);
+    expect(parseCodeRunJsonLine(JSON.stringify({ type: "step_finish" }), "run_1")).toEqual([]);
+    expect(parseCodeRunJsonLine("\u001b[0mplain fallback line", "run_1")).toEqual([
+      { runId: "run_1", type: "stdout", chunk: "plain fallback line\n" },
+    ]);
   });
 });

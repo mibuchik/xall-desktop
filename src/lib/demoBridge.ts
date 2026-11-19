@@ -106,6 +106,8 @@ const DEMO_HTML_ARTIFACT = `<!doctype html>
 
 export function createBrowserDemoBridge(): XaLLDesktopBridge {
   const now = Date.now();
+  const urlTheme =
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("theme") : null;
   let settings: AppSettings = {
     apiUrl: "http://127.0.0.1:8787",
     keyPath: "~/.config/xall-api/personal.key",
@@ -114,7 +116,7 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     megaThink: false,
     workspaceDir: "~/projects/xall-desktop",
     recentWorkspaces: ["~/projects/xall-desktop", "~/projects/xall-api", "~/projects/xall-ai"],
-    theme: "warm-charcoal",
+    theme: urlTheme === "warm-paper" ? "warm-paper" : "warm-charcoal",
     language: "ru",
     skillsRegistryRepo: "mibuchik/xall-skills",
     skillsRegistryBranch: "main",
@@ -732,7 +734,31 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
       const runId = `run_${Date.now()}`;
       setTimeout(() => {
         for (const cb of codeListeners) {
-          cb({ runId, type: "stdout", chunk: `[xall-code] Running task: ${prompt}\n` });
+          cb({
+            runId,
+            type: "reasoning",
+            chunk: `Разбираю задачу: ${prompt.slice(0, 80)}`,
+            thinkingMs: 920,
+          });
+          cb({
+            runId,
+            type: "tool",
+            toolStep: {
+              id: `t_${Date.now()}`,
+              tool: "read",
+              title: "read",
+              status: "completed",
+              input: { path: "electron/apiClient.ts" },
+              output: "Read file electron/apiClient.ts, lines 1-42",
+              durationMs: 45,
+            },
+            chunk: "[read] electron/apiClient.ts\n",
+          });
+          cb({
+            runId,
+            type: "answer",
+            chunk: `Готово по задаче **${prompt}**.\n\n- Проверил \`electron/apiClient.ts\` — проблем с обработкой потока нет.\n- Все 21 unit-тест проходят чисто.`,
+          });
           cb({ runId, type: "exit", exitCode: 0 });
         }
       }, 150);

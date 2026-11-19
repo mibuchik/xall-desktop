@@ -8,6 +8,7 @@ import type {
   CodeFileNode,
   CodeGitState,
   CodeRunEvent,
+  CodeRunToolStep,
   EffortLevel,
   ShellTaskEvent,
   SkillEntry,
@@ -742,6 +743,133 @@ export function stripAnsiOutput(text: string): string {
   return stripVTControlCharacters(text);
 }
 
+function summarizeToolInput(input?: Record<string, unknown>): string {
+  if (!input) return "";
+  for (const key of ["path", "filePath", "command", "pattern", "query", "url", "description"]) {
+    const val = input[key];
+    if (typeof val === "string" && val.trim()) {
+      return val.trim().slice(0, 90);
+    }
+  }
+  return "";
+}
+
+/**
+ * Parse a single line emitted by `xall run --format json` (NDJSON) into
+ * structured CodeRunEvent(s), falling back cleanly to plain `stdout` for
+ * any non-JSON lines.
+ */
+export function parseCodeRunJsonLine(rawLine: string, runId: string): CodeRunEvent[] {
+  const clean = stripAnsiOutput(rawLine).trim();
+  if (!clean) return [];
+  if (!clean.startsWith("{")) {
+    return [{ runId, type: "stdout", chunk: `${clean}\n` }];
+  }
+
+  let obj: Record<string, unknown>;
+  try {
+    obj = JSON.parse(clean) as Record<string, unknown>;
+  } catch {
+    return [{ runId, type: "stdout", chunk: `${clean}\n` }];
+  }
+
+  const evType = typeof obj.type === "string" ? obj.type : "";
+  const part =
+    obj.part && typeof obj.part === "object"
+      ? (obj.part as Record<string, unknown>)
+      : undefined;
+
+  if (evType === "step_start" || evType === "step_finish") {
+    return [];
+  }
+
+  if (evType === "reasoning") {
+    const text = typeof part?.text === "string" ? stripAnsiOutput(part.text).trim() : "";
+    if (!text) return [];
+    const timeObj =
+      part?.time && typeof part.time === "object"
+        ? (part.time as { start?: number; end?: number })
+        : undefined;
+    const thinkingMs =
+      typeof timeObj?.start === "number" && typeof timeObj?.end === "number" && timeObj.end >= timeObj.start
+        ? timeObj.end - timeObj.start
+        : undefined;
+    return [{ runId, type: "reasoning", chunk: text, thinkingMs }];
+  }
+
+  if (evType === "tool_use" && part) {
+    const state =
+      part.state && typeof part.state === "object"
+        ? (part.state as Record<string, unknown>)
+        : {};
+    const toolName = typeof part.tool === "string" ? part.tool : "tool";
+    const id =
+      typeof part.id === "string"
+        ? part.id
+        : typeof part.partID === "string"
+          ? part.partID
+          : `tool_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const rawStatus = typeof state.status === "string" ? state.status : "completed";
+    const status: CodeRunToolStep["status"] =
+      rawStatus === "error" || rawStatus === "failed"
+        ? "error"
+        : rawStatus === "running" || rawStatus === "pending"
+          ? "running"
+          : "completed";
+    const input =
+      state.input && typeof state.input === "object" && !Array.isArray(state.input)
+        ? (state.input as Record<string, unknown>)
+        : undefined;
+    const output =
+      typeof state.output === "string"
+        ? stripAnsiOutput(state.output).slice(0, 6000)
+        : undefined;
+    const title = typeof state.title === "string" ? state.title : undefined;
+    const timeObj =
+      state.time && typeof state.time === "object"
+        ? (state.time as { start?: number; end?: number })
+        : undefined;
+    const durationMs =
+      typeof timeObj?.start === "number" && typeof timeObj?.end === "number" && timeObj.end >= timeObj.start
+        ? timeObj.end - timeObj.start
+        : undefined;
+    const toolStep: CodeRunToolStep = {
+      id,
+      tool: toolName,
+      title,
+      status,
+      input,
+      output,
+      durationMs,
+    };
+    const argPreview = summarizeToolInput(input);
+    const summaryLine = argPreview ? `[${toolName}] ${argPreview}\n` : `[${toolName}]\n`;
+    return [{ runId, type: "tool", toolStep, chunk: summaryLine }];
+  }
+
+  if (evType === "text") {
+    const text = typeof part?.text === "string" ? stripAnsiOutput(part.text) : "";
+    if (!text.trim()) return [];
+    return [{ runId, type: "answer", chunk: text }];
+  }
+
+  if (evType === "error") {
+    const errObj =
+      obj.error && typeof obj.error === "object"
+        ? (obj.error as Record<string, unknown>)
+        : undefined;
+    const msg =
+      typeof errObj?.message === "string"
+        ? errObj.message
+        : typeof obj.message === "string"
+          ? obj.message
+          : clean;
+    return [{ runId, type: "error", chunk: stripAnsiOutput(msg) }];
+  }
+
+  return [];
+}
+
 /**
  * Normalize XaLL Code CLI model specs so local xall-turbo/ollama IDs always
  * include a tag (e.g. `:latest`) and legacy `xall/` prefixes map to `xall-turbo/`.
@@ -822,6 +950,8 @@ export class CodeAgentRunner {
       "--archived",
       "--auto",
       "--thinking",
+      "--format",
+      "json",
       "--effort",
       effort,
       ...(megaThink ? ["--mega-think"] : []),
@@ -852,17 +982,35 @@ export class CodeAgentRunner {
 
     proc.stdout.setEncoding("utf-8");
     proc.stderr.setEncoding("utf-8");
-    proc.stdout.on("data", (chunk: string) =>
-      onEvent({ runId, type: "stdout", chunk: stripAnsiOutput(chunk) }),
-    );
-    proc.stderr.on("data", (chunk: string) =>
-      onEvent({ runId, type: "stderr", chunk: stripAnsiOutput(chunk) }),
-    );
+    let stdoutBuf = "";
+    const flushLine = (line: string) => {
+      for (const ev of parseCodeRunJsonLine(line, runId)) {
+        onEvent(ev);
+      }
+    };
+    proc.stdout.on("data", (chunk: string) => {
+      stdoutBuf += chunk;
+      let nl = stdoutBuf.indexOf("\n");
+      while (nl !== -1) {
+        const line = stdoutBuf.slice(0, nl);
+        stdoutBuf = stdoutBuf.slice(nl + 1);
+        flushLine(line);
+        nl = stdoutBuf.indexOf("\n");
+      }
+    });
+    proc.stderr.on("data", (chunk: string) => {
+      const clean = stripAnsiOutput(chunk);
+      if (clean) onEvent({ runId, type: "stderr", chunk: clean });
+    });
     proc.on("error", (err) => {
       this.active.delete(runId);
       onEvent({ runId, type: "error", chunk: err.message });
     });
     proc.on("close", (code) => {
+      if (stdoutBuf.trim()) {
+        flushLine(stdoutBuf);
+        stdoutBuf = "";
+      }
       this.active.delete(runId);
       onEvent({ runId, type: "exit", exitCode: code ?? 0 });
     });

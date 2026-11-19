@@ -1,10 +1,9 @@
 import {
+  AlertCircle,
   ArrowUp,
   AtSign,
   BrainCircuit,
   Check,
-  ChevronDown,
-  ChevronRight,
   Copy,
   FileText,
   FolderOpen,
@@ -19,10 +18,12 @@ import {
   Square,
   Terminal,
   Trash2,
+  Wrench,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { UiStrings } from "../lib/i18n";
+import { renderMarkdownToRawHtml, safeSetHTML } from "../lib/sanitize";
 import {
   buildSlashHelpMarkdown,
   buildWorkflowPrompt,
@@ -35,6 +36,7 @@ import type {
   AppLanguage,
   CodeFileNode,
   CodeGitState,
+  CodeRunToolStep,
   EffortLevel,
   McpServerStatus,
   SideQuestionRecord,
@@ -51,6 +53,7 @@ import {
 import { buildEffortSelectOptions, EFFORT_KEYS } from "./Composer";
 import { SelectMenu, type SelectOption } from "./SelectMenu";
 import { SlashCommandMenu } from "./SlashCommandMenu";
+import { XaLLMark } from "./XaLLMark";
 
 interface CodeWorkspaceProps {
   t: UiStrings;
@@ -76,6 +79,16 @@ interface AgentRunRecord {
   continueSession: boolean;
   worktree: boolean;
   files: string[];
+  /** Clean final Markdown answer from the agent */
+  answer: string;
+  /** Structured thinking steps emitted by xall --format json */
+  thinking: string[];
+  thinkingMs: number;
+  /** Structured tool calls executed during the run */
+  tools: CodeRunToolStep[];
+  /** Explicit error message if the run failed */
+  errorText?: string;
+  /** Raw stdout/stderr log fallback */
   output: string;
   status: "running" | "done" | "error";
   exitCode?: number;
@@ -94,6 +107,30 @@ function shortDirName(p: string): string {
   return parts[parts.length - 1] || clean || "~";
 }
 
+function SafeCodeMarkdown({ markdown }: { markdown: string }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const rawHtml = renderMarkdownToRawHtml(markdown);
+    void safeSetHTML(el, rawHtml);
+  }, [markdown]);
+
+  return <div ref={ref} className="prose" />;
+}
+
+function formatToolPreview(input?: Record<string, unknown>): string {
+  if (!input) return "";
+  for (const key of ["path", "filePath", "command", "pattern", "query", "url", "description"]) {
+    const val = input[key];
+    if (typeof val === "string" && val.trim()) {
+      return val.trim().slice(0, 72);
+    }
+  }
+  return "";
+}
+
 function RunCard({
   t,
   run,
@@ -105,9 +142,19 @@ function RunCard({
   onRerun: (run: AgentRunRecord) => void;
   onSaveArtifact?: (run: AgentRunRecord) => Promise<void>;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
   const [copied, setCopied] = useState(false);
   const [savedArt, setSavedArt] = useState(false);
+  const [traceOpen, setTraceOpen] = useState(run.status === "running");
+  const userToggledTraceRef = useRef(false);
+
+  useEffect(() => {
+    if (userToggledTraceRef.current) return;
+    if (run.status === "done" && run.answer.trim()) {
+      setTraceOpen(false);
+    } else if (run.status === "running" && (run.thinking.length > 0 || run.tools.length > 0)) {
+      setTraceOpen(true);
+    }
+  }, [run.status, run.answer, run.thinking.length, run.tools.length]);
 
   const durationSec =
     run.finishedAt && run.startedAt
@@ -119,7 +166,7 @@ function RunCard({
       ? t.running
       : run.status === "done"
         ? `${t.codeDoneBadge}${durationSec ? ` · ${durationSec}с` : ""}`
-        : `${t.codeFailedBadge}${typeof run.exitCode === "number" ? ` (${run.exitCode})` : ""}`;
+        : `${t.codeFailedBadge}${typeof run.exitCode === "number" && run.exitCode !== 0 ? ` (${run.exitCode})` : ""}`;
 
   const statusColor =
     run.status === "running"
@@ -128,9 +175,34 @@ function RunCard({
         ? "var(--ok)"
         : "var(--danger)";
 
+  const cleanAnswer = run.answer.trim();
+  const cleanRawLog = run.output.trim();
+  const hasTrace =
+    run.thinking.length > 0 ||
+    run.tools.length > 0 ||
+    Boolean(cleanRawLog && (cleanAnswer || run.errorText));
+
+  const traceSummaryParts: string[] = [];
+  if (run.thinking.length > 0) {
+    traceSummaryParts.push(
+      run.thinkingMs > 0
+        ? t.thoughtFor((run.thinkingMs / 1000).toFixed(1))
+        : t.codeThinkingLabel,
+    );
+  }
+  if (run.tools.length > 0) {
+    traceSummaryParts.push(t.codeToolsCount(run.tools.length));
+  }
+  if (traceSummaryParts.length === 0 && cleanRawLog) {
+    traceSummaryParts.push(t.codeRawLogLabel);
+  }
+  const traceTitle = traceSummaryParts.length > 0 ? traceSummaryParts.join(" · ") : t.codeWorkTrace;
+
+  const copyPayload = cleanAnswer || run.errorText || cleanRawLog;
   const copyOutput = async () => {
+    if (!copyPayload) return;
     try {
-      await navigator.clipboard.writeText(run.output);
+      await navigator.clipboard.writeText(copyPayload);
       setCopied(true);
       setTimeout(() => setCopied(false), 1400);
     } catch {
@@ -138,49 +210,162 @@ function RunCard({
     }
   };
 
+  const modelLabel = run.modelSpec.includes("ion") ? "XaLLbi IoN" : "XaLLmi LeM";
+
   return (
-    <article className="code-run-card">
-      <div className="code-run-head">
-        <div className="code-run-prompt">{run.prompt}</div>
-        <div className="code-run-meta-row">
-          <div className="code-run-badges">
-            <span
-              className={`code-status-pill ${run.status === "running" ? "is-running" : ""}`}
-              style={{ color: statusColor }}
-            >
-              <span
-                className={`health-dot ${run.status === "running" ? "warn pulse-dot" : run.status === "done" ? "ok" : "err"}`}
-              />
-              <span className={run.status === "running" ? "shimmer-text" : ""}>{statusLabel}</span>
+    <article className="code-turn">
+      {/* User request bubble (right-aligned, matching ChatView) */}
+      <div className="code-user-row">
+        <div className="msg-user-bubble code-user-bubble">
+          {run.files.length > 0 ? (
+            <div className="msg-attachments">
+              {run.files.map((f) => (
+                <span key={f} className="chip">
+                  @{f.split("/").pop()}
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {run.prompt}
+        </div>
+      </div>
+
+      {/* Assistant execution trace + dedicated final answer bubble */}
+      <div className="code-assistant-col">
+        <div className="code-assistant-head">
+          <div className="code-assistant-identity">
+            <span className="msg-assistant-avatar">
+              <XaLLMark size={13} />
             </span>
-            <span className="chip">{run.modelSpec.includes("ion") ? "IoN" : "LeM"}</span>
+            <strong className="code-assistant-name">{modelLabel}</strong>
             <span className="chip">{t.effortLabels[run.effort] || run.effort}</span>
             {run.megaThink ? <span className="chip accent">MegaThink</span> : null}
             {run.worktree ? <span className="chip accent">Worktree</span> : null}
             {run.continueSession ? <span className="chip">{t.codeContinueSession}</span> : null}
-            {run.files.map((f) => (
-              <span key={f} className="chip">
-                @{f.split("/").pop()}
-              </span>
-            ))}
           </div>
 
-          <div className="code-run-actions">
-            <button
-              type="button"
-              className="btn-ghost"
-              style={{ padding: "4px 6px" }}
-              onClick={() => void copyOutput()}
-              title={t.copy}
-              aria-label={t.copy}
-            >
-              {copied ? <Check size={13} color="var(--ok)" /> : <Copy size={13} />}
-            </button>
-            {run.status !== "running" && run.output.trim() && onSaveArtifact ? (
+          <span
+            className={`code-status-pill ${run.status === "running" ? "is-running" : ""}`}
+            style={{ color: statusColor }}
+          >
+            <span
+              className={`health-dot ${run.status === "running" ? "warn pulse-dot" : run.status === "done" ? "ok" : "err"}`}
+            />
+            <span className={run.status === "running" ? "shimmer-text" : ""}>{statusLabel}</span>
+          </span>
+        </div>
+
+        {/* Collapsible process trace (Thinking + Tools + raw log) */}
+        {hasTrace ? (
+          <details
+            className={`code-trace-details ${run.status === "running" ? "is-live" : ""}`}
+            open={traceOpen}
+            onToggle={(e) => {
+              const nextOpen = e.currentTarget.open;
+              if (nextOpen !== traceOpen) {
+                userToggledTraceRef.current = true;
+                setTraceOpen(nextOpen);
+              }
+            }}
+          >
+            <summary className="code-trace-summary">
+              <span className="code-trace-summary-text">
+                {run.status === "running" ? (
+                  <span className="shimmer-text">{traceTitle}</span>
+                ) : (
+                  traceTitle
+                )}
+              </span>
+            </summary>
+
+            <div className="code-trace-body">
+              {run.thinking.map((chunk, idx) => (
+                <div key={`think_${idx}`} className="code-trace-think">
+                  <div className="code-trace-subhead">
+                    <BrainCircuit size={13} />
+                    <span>{t.codeThinkingLabel}</span>
+                  </div>
+                  <div className="code-trace-think-text scroller">{chunk}</div>
+                </div>
+              ))}
+
+              {run.tools.map((step) => {
+                const preview = formatToolPreview(step.input);
+                const stepColor =
+                  step.status === "error"
+                    ? "var(--danger)"
+                    : step.status === "running"
+                      ? "var(--warn)"
+                      : "var(--ok)";
+                return (
+                  <details key={step.id} className="code-trace-tool">
+                    <summary className="code-trace-tool-summary">
+                      <Wrench size={12} color="var(--accent)" aria-hidden="true" />
+                      <strong>{step.tool}</strong>
+                      {preview ? <span className="code-trace-tool-arg">{preview}</span> : null}
+                      <span className="code-trace-tool-status" style={{ color: stepColor }}>
+                        {step.durationMs ? `${(step.durationMs / 1000).toFixed(1)}с` : step.status}
+                      </span>
+                    </summary>
+                    <div className="code-trace-tool-body">
+                      {step.input ? (
+                        <pre className="scroller">{JSON.stringify(step.input, null, 2)}</pre>
+                      ) : null}
+                      {step.output ? <pre className="scroller">{step.output}</pre> : null}
+                    </div>
+                  </details>
+                );
+              })}
+
+              {cleanRawLog ? <pre className="code-trace-raw scroller">{cleanRawLog}</pre> : null}
+            </div>
+          </details>
+        ) : null}
+
+        {/* Dedicated Final Answer Bubble */}
+        {cleanAnswer ? (
+          <div className="code-answer-bubble">
+            <SafeCodeMarkdown markdown={cleanAnswer} />
+          </div>
+        ) : run.status === "running" ? (
+          <div className="code-answer-bubble is-pending">
+            <span className="shimmer-text">{t.codeWorkingStatus}</span>
+          </div>
+        ) : run.status === "error" ? (
+          <div className="code-answer-bubble is-error">
+            <div className="code-answer-error-head">
+              <AlertCircle size={15} />
+              <span>{t.codeFailedBadge}</span>
+            </div>
+            <pre className="code-answer-error-text scroller">
+              {run.errorText || cleanRawLog || statusLabel}
+            </pre>
+          </div>
+        ) : cleanRawLog ? (
+          <div className="code-answer-bubble">
+            <SafeCodeMarkdown markdown={cleanRawLog} />
+          </div>
+        ) : null}
+
+        {/* Clean action row below the final answer bubble */}
+        {run.status !== "running" ? (
+          <div className="code-answer-actions">
+            {copyPayload ? (
               <button
                 type="button"
                 className="btn-ghost"
-                style={{ padding: "4px 6px" }}
+                onClick={() => void copyOutput()}
+                title={t.copy}
+                aria-label={t.copy}
+              >
+                {copied ? <Check size={13} color="var(--ok)" /> : <Copy size={13} />}
+                <span>{copied ? t.copied : t.copy}</span>
+              </button>
+            ) : null}
+            {copyPayload && onSaveArtifact ? (
+              <button
+                type="button"
+                className="btn-ghost"
                 onClick={async () => {
                   await onSaveArtifact(run);
                   setSavedArt(true);
@@ -190,37 +375,22 @@ function RunCard({
                 aria-label={t.codeSaveArtifact}
               >
                 {savedArt ? <Check size={13} color="var(--ok)" /> : <FileText size={13} />}
-              </button>
-            ) : null}
-            {run.status !== "running" ? (
-              <button
-                type="button"
-                className="btn-ghost"
-                style={{ padding: "4px 6px" }}
-                onClick={() => onRerun(run)}
-                title={t.codeRerun}
-                aria-label={t.codeRerun}
-              >
-                <RotateCcw size={13} />
+                <span>{savedArt ? t.codeSavedArtifact : t.codeSaveArtifact}</span>
               </button>
             ) : null}
             <button
               type="button"
               className="btn-ghost"
-              style={{ padding: "4px 6px" }}
-              onClick={() => setCollapsed((v) => !v)}
-              aria-expanded={!collapsed}
-              aria-label="Toggle output"
+              onClick={() => onRerun(run)}
+              title={t.codeRerun}
+              aria-label={t.codeRerun}
             >
-              {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+              <RotateCcw size={13} />
+              <span>{t.codeRerun}</span>
             </button>
           </div>
-        </div>
+        ) : null}
       </div>
-
-      {!collapsed ? (
-        <pre className="code-run-output accordion-enter scroller">{run.output || "..."}</pre>
-      ) : null}
     </article>
   );
 }
@@ -287,16 +457,29 @@ export function CodeWorkspace({
             id: "demo_run_1",
             prompt: "Проверь текущий git diff в electron/apiClient.ts и ArtifactPane.tsx на краевые случаи.",
             modelSpec: "xall-turbo/xallmi-lem:latest",
-            effort: "high",
-            megaThink: false,
+            effort: "over_ultra",
+            megaThink: true,
             continueSession: false,
             worktree: false,
             files: ["electron/apiClient.ts"],
-            output:
-              "[thinking] Inspecting streaming headers and UTF-8 blob charset in ArtifactPane.tsx...\n" +
-              "✓ electron/apiClient.ts: mega_think and stream flags forwarded cleanly; AbortController cleans up on disconnect.\n" +
-              "✓ src/components/ArtifactPane.tsx: Blob MIME type now includes charset=utf-8, preventing mojibake.\n" +
-              "No regressions detected. All unit tests pass.",
+            thinking: [
+              "Сначала проверю streaming headers и корректную очистку AbortController в electron/apiClient.ts, затем проверю UTF-8 charset у Blob в ArtifactPane.tsx.",
+            ],
+            thinkingMs: 1840,
+            tools: [
+              {
+                id: "demo_tool_1",
+                tool: "read",
+                title: "read",
+                status: "completed",
+                input: { path: "electron/apiClient.ts" },
+                output: "Read file electron/apiClient.ts, lines 1-92\n...",
+                durationMs: 42,
+              },
+            ],
+            answer:
+              "Проверил изменения в **`electron/apiClient.ts`** и **`src/components/ArtifactPane.tsx`**:\n\n- **`electron/apiClient.ts`** — флаги `mega_think` и `stream` пробрасываются чисто, `AbortController` корректно освобождает соединение при отмене.\n- **`ArtifactPane.tsx`** — MIME-тип `Blob` содержит `charset=utf-8`, кракозябры в кириллице исключены.\n\nРегрессий не обнаружено, все unit-тесты зелёные.",
+            output: "",
             status: "done",
             exitCode: 0,
             startedAt: Date.now() - 4200,
@@ -419,29 +602,82 @@ export function CodeWorkspace({
   // Listen to XaLL Code agent events (handles BOTH main timeline runs and parallel subagents!)
   useEffect(() => {
     return bridge.onCodeRunEvent((ev) => {
-      const updateList = <T extends { id: string; output: string; status: "running" | "done" | "error"; exitCode?: number }>(
-        prev: T[],
-      ): T[] =>
+      setRuns((prev) =>
         prev.map((r) => {
           if (r.id !== ev.runId) return r;
+          if (ev.type === "reasoning") {
+            const text = (ev.chunk || "").trim();
+            return {
+              ...r,
+              thinking: text ? [...r.thinking, text] : r.thinking,
+              thinkingMs: r.thinkingMs + (ev.thinkingMs || 0),
+            };
+          }
+          if (ev.type === "tool" && ev.toolStep) {
+            const existingIdx = r.tools.findIndex((item) => item.id === ev.toolStep!.id);
+            const nextTools =
+              existingIdx >= 0
+                ? r.tools.map((item, idx) => (idx === existingIdx ? ev.toolStep! : item))
+                : [...r.tools, ev.toolStep];
+            return { ...r, tools: nextTools };
+          }
+          if (ev.type === "answer") {
+            const text = ev.chunk || "";
+            return {
+              ...r,
+              answer: r.answer && text ? `${r.answer}\n\n${text}` : r.answer || text,
+            };
+          }
           if (ev.type === "stdout" || ev.type === "stderr") {
             return { ...r, output: r.output + (ev.chunk || "") };
           }
           if (ev.type === "error") {
-            return { ...r, output: r.output + (ev.chunk || ""), status: "error" as const };
+            const msg = ev.chunk || "";
+            return {
+              ...r,
+              errorText: r.errorText ? `${r.errorText}\n${msg}` : msg,
+              output: r.output + (msg ? `${msg}\n` : ""),
+              status: "error",
+              finishedAt: Date.now(),
+            };
           }
           const code = ev.exitCode ?? 0;
-          return { ...r, status: code === 0 ? ("done" as const) : ("error" as const), exitCode: code };
-        });
-
-      setRuns((prev) =>
-        updateList(prev).map((r) =>
-          r.id === ev.runId && (ev.type === "exit" || ev.type === "error")
-            ? { ...r, finishedAt: Date.now() }
-            : r,
-        ),
+          const nextStatus = r.status === "error" || code !== 0 ? "error" : "done";
+          return {
+            ...r,
+            status: nextStatus,
+            exitCode: code,
+            finishedAt: Date.now(),
+          };
+        }),
       );
-      setSubagents((prev) => updateList(prev));
+
+      setSubagents((prev) =>
+        prev.map((s) => {
+          if (s.id !== ev.runId) return s;
+          if (ev.type === "answer" && ev.chunk) {
+            return { ...s, output: s.output + (s.output ? "\n" : "") + ev.chunk + "\n" };
+          }
+          if (ev.type === "tool" && ev.chunk) {
+            return { ...s, output: s.output + ev.chunk };
+          }
+          if (ev.type === "stdout" || ev.type === "stderr") {
+            return { ...s, output: s.output + (ev.chunk || "") };
+          }
+          if (ev.type === "error") {
+            return { ...s, output: s.output + (ev.chunk || "") + "\n", status: "error" };
+          }
+          if (ev.type === "exit") {
+            const code = ev.exitCode ?? 0;
+            return {
+              ...s,
+              status: s.status === "error" || code !== 0 ? "error" : "done",
+              exitCode: code,
+            };
+          }
+          return s;
+        }),
+      );
 
       if (ev.type === "exit" || ev.type === "error") {
         setActiveRunId((cur) => (cur === ev.runId ? null : cur));
@@ -542,6 +778,10 @@ export function CodeWorkspace({
       continueSession: usedContinue,
       worktree: usedWorktree,
       files: usedFiles,
+      answer: "",
+      thinking: [],
+      thinkingMs: 0,
+      tools: [],
       output: "",
       status: "running",
       startedAt: Date.now(),
@@ -645,7 +885,8 @@ export function CodeWorkspace({
 
   const handleSaveRunAsArtifact = async (run: AgentRunRecord) => {
     const cleanTitle = run.prompt.replace(/\s+/g, " ").trim().slice(0, 56) || "Plan Artifact";
-    await handleSaveNote(cleanTitle, `# ${cleanTitle}\n\n${run.output}`);
+    const body = (run.answer || run.output).trim();
+    await handleSaveNote(cleanTitle, `# ${cleanTitle}\n\n${body}`);
   };
 
   const handleDiscardFile = async (relPath: string) => {
@@ -680,7 +921,11 @@ export function CodeWorkspace({
         continueSession: false,
         worktree: false,
         files: [],
-        output: body,
+        answer: body,
+        thinking: [],
+        thinkingMs: 0,
+        tools: [],
+        output: "",
         status: "done",
         exitCode: 0,
         startedAt: now,

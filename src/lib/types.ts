@@ -183,11 +183,23 @@ export interface CodeGitState {
   canInitGit?: boolean;
 }
 
+export interface CodeRunToolStep {
+  id: string;
+  tool: string;
+  title?: string;
+  status: "running" | "completed" | "error";
+  input?: Record<string, unknown>;
+  output?: string;
+  durationMs?: number;
+}
+
 export interface CodeRunEvent {
   runId: string;
-  type: "stdout" | "stderr" | "exit" | "error";
+  type: "stdout" | "stderr" | "reasoning" | "tool" | "answer" | "exit" | "error";
   chunk?: string;
   exitCode?: number;
+  thinkingMs?: number;
+  toolStep?: CodeRunToolStep;
 }
 
 export interface ShellTaskEvent {

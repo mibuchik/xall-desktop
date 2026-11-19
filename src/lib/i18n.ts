@@ -150,6 +150,11 @@ export interface UiStrings {
   codeNoFolderDesc: string;
   codeSaveArtifact: string;
   codeSavedArtifact: string;
+  codeWorkTrace: string;
+  codeThinkingLabel: string;
+  codeToolsCount: (n: number) => string;
+  codeRawLogLabel: string;
+  codeWorkingStatus: string;
   // Code Overview right panel
   ovTitle: string;
   ovBack: string;
@@ -487,6 +492,17 @@ const RU: UiStrings = {
     "Откройте папку с вашим проектом — XaLL Code покажет дерево файлов, Ревью (даже без Git), встроенный терминал и сохранит ваши артефакты и планы отдельно для этого проекта.",
   codeSaveArtifact: "Сохранить в Артефакты",
   codeSavedArtifact: "Сохранено в Артефакты",
+  codeWorkTrace: "Ход работы",
+  codeThinkingLabel: "Мысли",
+  codeToolsCount: (n) => {
+    const mod10 = n % 10;
+    const mod100 = n % 100;
+    if (mod10 === 1 && mod100 !== 11) return `${n} инструмент`;
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} инструмента`;
+    return `${n} инструментов`;
+  },
+  codeRawLogLabel: "Журнал",
+  codeWorkingStatus: "Выполняет задачу...",
   ovTitle: "Обзор",
   ovBack: "Обзор",
   ovReview: "Ревью",
@@ -818,6 +834,11 @@ const EN: UiStrings = {
     "Open a project folder to inspect files, run Review diffs (even without Git), use the built-in terminal, and store plans & artifacts scoped to that workspace.",
   codeSaveArtifact: "Save to Artifacts",
   codeSavedArtifact: "Saved to Artifacts",
+  codeWorkTrace: "Execution trace",
+  codeThinkingLabel: "Thinking",
+  codeToolsCount: (n) => (n === 1 ? "1 tool" : `${n} tools`),
+  codeRawLogLabel: "Log",
+  codeWorkingStatus: "Working on task...",
   ovTitle: "Overview",
   ovBack: "Overview",
   ovReview: "Review",
