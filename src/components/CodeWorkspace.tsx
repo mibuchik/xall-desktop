@@ -6,33 +6,36 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
-  FileCode2,
-  Folder,
   FolderOpen,
   GitBranch,
   History,
   PanelRightClose,
   PanelRightOpen,
-  Plus,
   RefreshCw,
   RotateCcw,
-  Search,
   Sparkles,
   Square,
   Terminal,
   Trash2,
-  Undo2,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { UiStrings } from "../lib/i18n";
 import type {
-  CodeFileDiff,
   CodeFileNode,
   CodeGitState,
   EffortLevel,
+  McpServerStatus,
+  SideQuestionRecord,
+  WorkspaceArtifactEntry,
   XaLLDesktopBridge,
 } from "../lib/types";
+import {
+  CodeOverviewPanel,
+  type OverviewPanelView,
+  type ShellTaskRecord,
+  type SubagentRunSummary,
+} from "./CodeOverviewPanel";
 import { buildEffortSelectOptions } from "./Composer";
 import { SelectMenu, type SelectOption } from "./SelectMenu";
 
@@ -41,6 +44,9 @@ interface CodeWorkspaceProps {
   bridge: XaLLDesktopBridge;
   initialDir: string;
   recentDirs: string[];
+  mcpServers: McpServerStatus[];
+  defaultModel: string;
+  onOpenMcpSettings: () => void;
   onWorkspaceDirChanged: (dir: string) => void;
 }
 
@@ -69,110 +75,6 @@ function shortDirName(p: string): string {
   const clean = p.replace(/\/+$/, "");
   const parts = clean.split("/");
   return parts[parts.length - 1] || clean || "~";
-}
-
-function filterTree(nodes: CodeFileNode[], query: string): CodeFileNode[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return nodes;
-  const out: CodeFileNode[] = [];
-  for (const node of nodes) {
-    if (node.isDir) {
-      const children = filterTree(node.children || [], q);
-      if (children.length > 0 || node.name.toLowerCase().includes(q)) {
-        out.push({ ...node, children });
-      }
-    } else if (node.name.toLowerCase().includes(q) || node.relPath.toLowerCase().includes(q)) {
-      out.push(node);
-    }
-  }
-  return out;
-}
-
-function FileTreeItem({
-  node,
-  depth,
-  selectedPath,
-  modifiedSet,
-  attachedSet,
-  forceExpand,
-  attachTitle,
-  onOpenFile,
-  onAttachFile,
-}: {
-  node: CodeFileNode;
-  depth: number;
-  selectedPath: string | null;
-  modifiedSet: Set<string>;
-  attachedSet: Set<string>;
-  forceExpand: boolean;
-  attachTitle: string;
-  onOpenFile: (node: CodeFileNode) => void;
-  onAttachFile: (relPath: string) => void;
-}) {
-  const [expanded, setExpanded] = useState(depth < 1);
-  const isOpen = forceExpand || expanded;
-
-  if (node.isDir) {
-    return (
-      <div>
-        <button
-          type="button"
-          className="tree-node"
-          style={{ paddingLeft: 8 + depth * 13 }}
-          onClick={() => setExpanded((v) => !v)}
-        >
-          {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          {isOpen ? <FolderOpen size={14} color="var(--accent)" /> : <Folder size={14} color="var(--accent)" />}
-          <span className="tree-label">{node.name}</span>
-        </button>
-        {isOpen && node.children ? (
-          <div>
-            {node.children.map((child) => (
-              <FileTreeItem
-                key={child.path}
-                node={child}
-                depth={depth + 1}
-                selectedPath={selectedPath}
-                modifiedSet={modifiedSet}
-                attachedSet={attachedSet}
-                forceExpand={forceExpand}
-                attachTitle={attachTitle}
-                onOpenFile={onOpenFile}
-                onAttachFile={onAttachFile}
-              />
-            ))}
-          </div>
-        ) : null}
-      </div>
-    );
-  }
-
-  const isModified = modifiedSet.has(node.relPath);
-  const isAttached = attachedSet.has(node.relPath);
-
-  return (
-    <div className={`tree-file-row ${selectedPath === node.path ? "active" : ""}`}>
-      <button
-        type="button"
-        className="tree-node"
-        style={{ paddingLeft: 22 + depth * 13, flex: 1, minWidth: 0 }}
-        onClick={() => onOpenFile(node)}
-      >
-        <FileCode2 size={13} />
-        <span className="tree-label">{node.name}</span>
-        {isModified ? <span className="tree-mod-dot" title="Modified" /> : null}
-      </button>
-      <button
-        type="button"
-        className={`tree-attach-btn ${isAttached ? "attached" : ""}`}
-        title={attachTitle}
-        aria-label={`${attachTitle}: ${node.relPath}`}
-        onClick={() => onAttachFile(node.relPath)}
-      >
-        {isAttached ? <Check size={12} /> : <Plus size={12} />}
-      </button>
-    </div>
-  );
 }
 
 function RunCard({
@@ -222,7 +124,10 @@ function RunCard({
         <div className="code-run-prompt">{run.prompt}</div>
         <div className="code-run-meta-row">
           <div className="code-run-badges">
-            <span className={`code-status-pill ${run.status === "running" ? "is-running" : ""}`} style={{ color: statusColor }}>
+            <span
+              className={`code-status-pill ${run.status === "running" ? "is-running" : ""}`}
+              style={{ color: statusColor }}
+            >
               <span
                 className={`health-dot ${run.status === "running" ? "warn pulse-dot" : run.status === "done" ? "ok" : "err"}`}
               />
@@ -289,6 +194,9 @@ export function CodeWorkspace({
   bridge,
   initialDir,
   recentDirs,
+  mcpServers,
+  defaultModel,
+  onOpenMcpSettings,
   onWorkspaceDirChanged,
 }: CodeWorkspaceProps) {
   const urlParams = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -296,18 +204,26 @@ export function CodeWorkspace({
   const [dir, setDir] = useState(initialDir);
   const [tree, setTree] = useState<CodeFileNode[]>([]);
   const [gitState, setGitState] = useState<CodeGitState | null>(null);
+  const [sideQuestions, setSideQuestions] = useState<SideQuestionRecord[]>([]);
+  const [artifacts, setArtifacts] = useState<WorkspaceArtifactEntry[]>([]);
 
   const [inspectorOpen, setInspectorOpen] = useState(urlParams.get("codeInspector") !== "hidden");
-  const [inspectorTab, setInspectorTab] = useState<"changes" | "files">(
-    urlParams.get("codeTab") === "files" ? "files" : "changes",
-  );
-  const [selectedDiffFile, setSelectedDiffFile] = useState<string>("__all__");
-  const [confirmDiscardPath, setConfirmDiscardPath] = useState<string | null>(null);
-
-  const [fileFilter, setFileFilter] = useState("");
-  const [selectedFile, setSelectedFile] = useState<{ path: string; relPath: string } | null>(null);
-  const [fileContent, setFileContent] = useState<string>("");
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [panelView, setPanelView] = useState<OverviewPanelView>(() => {
+    const q = urlParams.get("codePanel");
+    if (
+      q === "review" ||
+      q === "files" ||
+      q === "terminal" ||
+      q === "extensions" ||
+      q === "subagents" ||
+      q === "side-questions" ||
+      q === "background-tasks" ||
+      q === "artifacts"
+    ) {
+      return q;
+    }
+    return "overview";
+  });
 
   const [prompt, setPrompt] = useState("");
   const [attachedFiles, setAttachedFiles] = useState<string[]>(() =>
@@ -319,6 +235,7 @@ export function CodeWorkspace({
   const [continueSession, setContinueSession] = useState(false);
   const [worktree, setWorktree] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+
   const [runs, setRuns] = useState<AgentRunRecord[]>(() =>
     urlParams.get("codeRunDemo") === "1"
       ? [
@@ -334,12 +251,53 @@ export function CodeWorkspace({
             output:
               "[thinking] Inspecting streaming headers and UTF-8 blob charset in ArtifactPane.tsx...\n" +
               "✓ electron/apiClient.ts: mega_think and stream flags forwarded cleanly; AbortController cleans up on disconnect.\n" +
-              "✓ src/components/ArtifactPane.tsx: Blob MIME type now includes charset=utf-8, preventing mojibake for Cyrillic and middot glyphs.\n" +
-              "No regressions detected. All 6 unit tests pass.",
+              "✓ src/components/ArtifactPane.tsx: Blob MIME type now includes charset=utf-8, preventing mojibake.\n" +
+              "No regressions detected. All unit tests pass.",
             status: "done",
             exitCode: 0,
             startedAt: Date.now() - 4200,
             finishedAt: Date.now() - 1000,
+          },
+        ]
+      : [],
+  );
+
+  const [subagents, setSubagents] = useState<SubagentRunSummary[]>(() =>
+    urlParams.get("codeRunDemo") === "1"
+      ? [
+          {
+            id: "sub_demo_1",
+            prompt: "Audit IPC preload types & path traversal guards",
+            output: "Checked resolveSafeRepoPath across all file operations — 0 issues.",
+            status: "done",
+            exitCode: 0,
+            worktree: true,
+            startedAt: Date.now() - 240_000,
+          },
+          {
+            id: "sub_demo_2",
+            prompt: "Verify Vite bundle lazy splitting for DOMPurify",
+            output: "dist/assets/purify.es.js properly split into separate async chunk.",
+            status: "done",
+            exitCode: 0,
+            worktree: true,
+            startedAt: Date.now() - 600_000,
+          },
+        ]
+      : [],
+  );
+
+  const [shellTasks, setShellTasks] = useState<ShellTaskRecord[]>(() =>
+    urlParams.get("codeRunDemo") === "1"
+      ? [
+          {
+            id: "sh_demo_1",
+            command: "bun run typecheck && bun run test",
+            output: "$ bun run typecheck && bun run test\nTest Files  4 passed (4)\nTests       10 passed (10)\n",
+            status: "done",
+            exitCode: 0,
+            startedAt: Date.now() - 180_000,
+            finishedAt: Date.now() - 178_000,
           },
         ]
       : [],
@@ -357,27 +315,20 @@ export function CodeWorkspace({
     }));
   }, [dir, recentDirs]);
 
-  const modifiedSet = useMemo(
-    () => new Set((gitState?.files || []).map((f) => f.path)),
-    [gitState],
-  );
   const attachedSet = useMemo(() => new Set(attachedFiles), [attachedFiles]);
-  const filteredTree = useMemo(() => filterTree(tree, fileFilter), [tree, fileFilter]);
 
   const loadWorkspace = async (targetDir: string) => {
     if (!targetDir) return;
-    const [nextTree, nextGit] = await Promise.all([
+    const [nextTree, nextGit, nextSide, nextArts] = await Promise.all([
       bridge.getWorkspaceTree(targetDir),
       bridge.getWorkspaceGit(targetDir),
+      bridge.listSideQuestions(targetDir),
+      bridge.listWorkspaceArtifacts(targetDir),
     ]);
     setTree(nextTree);
     setGitState(nextGit);
-    setConfirmDiscardPath(null);
-    if (nextGit.files.length > 0 && selectedDiffFile !== "__all__") {
-      if (!nextGit.files.some((f) => f.path === selectedDiffFile)) {
-        setSelectedDiffFile("__all__");
-      }
-    }
+    setSideQuestions(nextSide);
+    setArtifacts(nextArts);
   };
 
   useEffect(() => {
@@ -388,38 +339,67 @@ export function CodeWorkspace({
     timelineEndRef.current?.scrollIntoView({ behavior: "auto" });
   }, [runs.length]);
 
+  // Listen to XaLL Code agent events (handles BOTH main timeline runs and parallel subagents!)
   useEffect(() => {
     return bridge.onCodeRunEvent((ev) => {
-      if (ev.type === "stdout" || ev.type === "stderr" || ev.type === "error") {
-        setRuns((prev) =>
-          prev.map((r) =>
-            r.id === ev.runId
-              ? {
-                  ...r,
-                  output: r.output + (ev.chunk || ""),
-                  ...(ev.type === "error" ? { status: "error" as const, finishedAt: Date.now() } : {}),
-                }
-              : r,
-          ),
-        );
-        if (ev.type === "error") {
-          setActiveRunId((cur) => (cur === ev.runId ? null : cur));
-        }
-      } else if (ev.type === "exit") {
-        const code = ev.exitCode ?? 0;
-        setRuns((prev) =>
-          prev.map((r) =>
-            r.id === ev.runId
-              ? {
-                  ...r,
-                  status: code === 0 ? "done" : "error",
-                  exitCode: code,
-                  finishedAt: Date.now(),
-                }
-              : r,
-          ),
-        );
+      const updateList = <T extends { id: string; output: string; status: "running" | "done" | "error"; exitCode?: number }>(
+        prev: T[],
+      ): T[] =>
+        prev.map((r) => {
+          if (r.id !== ev.runId) return r;
+          if (ev.type === "stdout" || ev.type === "stderr") {
+            return { ...r, output: r.output + (ev.chunk || "") };
+          }
+          if (ev.type === "error") {
+            return { ...r, output: r.output + (ev.chunk || ""), status: "error" as const };
+          }
+          const code = ev.exitCode ?? 0;
+          return { ...r, status: code === 0 ? ("done" as const) : ("error" as const), exitCode: code };
+        });
+
+      setRuns((prev) =>
+        updateList(prev).map((r) =>
+          r.id === ev.runId && (ev.type === "exit" || ev.type === "error")
+            ? { ...r, finishedAt: Date.now() }
+            : r,
+        ),
+      );
+      setSubagents((prev) => updateList(prev));
+
+      if (ev.type === "exit" || ev.type === "error") {
         setActiveRunId((cur) => (cur === ev.runId ? null : cur));
+        void loadWorkspace(dir);
+      }
+    });
+  }, [bridge, dir]);
+
+  // Listen to live Shell Terminal events
+  useEffect(() => {
+    return bridge.onShellEvent((ev) => {
+      setShellTasks((prev) =>
+        prev.map((task) => {
+          if (task.id !== ev.taskId) return task;
+          if (ev.type === "stdout" || ev.type === "stderr") {
+            return { ...task, output: task.output + (ev.chunk || "") };
+          }
+          if (ev.type === "error") {
+            return {
+              ...task,
+              output: task.output + (ev.chunk || ""),
+              status: "error",
+              finishedAt: Date.now(),
+            };
+          }
+          const code = ev.exitCode ?? 0;
+          return {
+            ...task,
+            status: code === 0 ? "done" : "error",
+            exitCode: code,
+            finishedAt: Date.now(),
+          };
+        }),
+      );
+      if (ev.type === "exit") {
         void loadWorkspace(dir);
       }
     });
@@ -427,9 +407,6 @@ export function CodeWorkspace({
 
   const switchDir = (nextDir: string) => {
     setDir(nextDir);
-    setSelectedFile(null);
-    setFileContent("");
-    setSelectedDiffFile("__all__");
     setAttachedFiles([]);
     onWorkspaceDirChanged(nextDir);
   };
@@ -439,23 +416,6 @@ export function CodeWorkspace({
     if (picked) {
       switchDir(picked);
     }
-  };
-
-  const handleOpenFile = async (node: { path: string; relPath: string }) => {
-    setSelectedFile(node);
-    setInspectorOpen(true);
-    setInspectorTab("files");
-    try {
-      const res = await bridge.readWorkspaceFile(node.path);
-      setFileContent(res.content + (res.truncated ? "\n\n// [truncated at 256 KB]" : ""));
-    } catch (err) {
-      setFileContent(`${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
-  const openRelPathInViewer = (relPath: string) => {
-    const cleanRoot = dir.replace(/\/+$/, "");
-    void handleOpenFile({ path: `${cleanRoot}/${relPath}`, relPath });
   };
 
   const toggleAttachFile = (relPath: string) => {
@@ -528,9 +488,81 @@ export function CodeWorkspace({
     setActiveRunId(null);
   };
 
+  const handleLaunchSubagent = async (subPrompt: string) => {
+    const { runId } = await bridge.runCodeAgent({
+      dir,
+      prompt: subPrompt,
+      modelSpec,
+      effort,
+      megaThink: false,
+      worktree: true,
+    });
+    setSubagents((prev) => [
+      {
+        id: runId,
+        prompt: subPrompt,
+        output: "",
+        status: "running",
+        worktree: true,
+        startedAt: Date.now(),
+      },
+      ...prev,
+    ]);
+  };
+
+  const handleStopSubagent = async (runId: string) => {
+    await bridge.stopCodeAgent(runId);
+    setSubagents((prev) =>
+      prev.map((s) =>
+        s.id === runId ? { ...s, output: s.output + t.stoppedByUser, status: "error" } : s,
+      ),
+    );
+  };
+
+  const handleRunShell = async (command: string) => {
+    const { taskId } = await bridge.runShellCommand({ dir, command });
+    setShellTasks((prev) => [
+      {
+        id: taskId,
+        command,
+        output: `$ ${command}\n`,
+        status: "running",
+        startedAt: Date.now(),
+      },
+      ...prev,
+    ]);
+  };
+
+  const handleStopShell = async (taskId: string) => {
+    await bridge.stopShellCommand(taskId);
+    setShellTasks((prev) =>
+      prev.map((item) =>
+        item.id === taskId
+          ? { ...item, output: item.output + t.stoppedByUser, status: "error", finishedAt: Date.now() }
+          : item,
+      ),
+    );
+  };
+
+  const handleAskSideQuestion = async (qPrompt: string): Promise<SideQuestionRecord> => {
+    const rec = await bridge.askSideQuestion({ dir, prompt: qPrompt, model: defaultModel });
+    setSideQuestions((prev) => [rec, ...prev.filter((item) => item.id !== rec.id)]);
+    return rec;
+  };
+
+  const handleDeleteSideQuestion = async (id: string) => {
+    await bridge.deleteSideQuestion(id);
+    setSideQuestions((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleSaveNote = async (title: string, content: string): Promise<WorkspaceArtifactEntry> => {
+    const created = await bridge.saveWorkspaceNote(dir, title, content);
+    setArtifacts((prev) => [created, ...prev]);
+    return created;
+  };
+
   const handleDiscardFile = async (relPath: string) => {
     const res = await bridge.discardWorkspaceFile(dir, relPath);
-    setConfirmDiscardPath(null);
     if (res.ok) {
       await loadWorkspace(dir);
     }
@@ -543,28 +575,7 @@ export function CodeWorkspace({
     }
   };
 
-  const copyText = async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedKey(key);
-      setTimeout(() => setCopiedKey(null), 1400);
-    } catch {
-      // ignore
-    }
-  };
-
-  const activeFileDiffObj: CodeFileDiff | null =
-    selectedDiffFile === "__all__"
-      ? null
-      : (gitState?.files || []).find((f) => f.path === selectedDiffFile) || null;
-
-  const displayedDiffText =
-    selectedDiffFile === "__all__"
-      ? gitState?.diff || ""
-      : activeFileDiffObj?.diff || "";
-
   const changedFilesCount = gitState?.files.length || 0;
-  const fileLines = useMemo(() => (fileContent ? fileContent.split("\n") : []), [fileContent]);
 
   return (
     <section className="view-pane" aria-label={t.codeTitle}>
@@ -592,7 +603,7 @@ export function CodeWorkspace({
               className="code-git-pill"
               onClick={() => {
                 setInspectorOpen(true);
-                setInspectorTab("changes");
+                setPanelView("review");
               }}
               title={t.gitStatusAndDiff}
             >
@@ -646,7 +657,6 @@ export function CodeWorkspace({
 
       {/* Main Agent-First Split Body */}
       <div className="code-split">
-        {/* Left/Center Primary Stage: Agent Timeline + Comfortable Composer */}
         <div className="code-agent-stage">
           <div className="code-timeline scroller">
             <div className="code-timeline-inner">
@@ -805,267 +815,35 @@ export function CodeWorkspace({
           </div>
         </div>
 
-        {/* Right Collapsible Inspector: Per-file Changes & Searchable Files */}
+        {/* Antigravity-style Right Overview & Drill-Down Inspector Panel */}
         {inspectorOpen ? (
-          <aside className="code-inspector" aria-label={t.codeToggleInspector}>
-            <div className="code-inspector-head">
-              <div className="segmented" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={inspectorTab === "changes"}
-                  className={inspectorTab === "changes" ? "active" : ""}
-                  onClick={() => setInspectorTab("changes")}
-                >
-                  {t.codeChangesTab} {changedFilesCount > 0 ? `(${changedFilesCount})` : ""}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={inspectorTab === "files"}
-                  className={inspectorTab === "files" ? "active" : ""}
-                  onClick={() => setInspectorTab("files")}
-                >
-                  {t.codeFilesTab}
-                </button>
-              </div>
-              {inspectorTab === "changes" && displayedDiffText ? (
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => void copyText("diff", displayedDiffText)}
-                  title={t.codeCopyDiff}
-                >
-                  {copiedKey === "diff" ? <Check size={13} color="var(--ok)" /> : <Copy size={13} />}
-                  {copiedKey === "diff" ? t.copied : t.codeCopyDiff}
-                </button>
-              ) : null}
-            </div>
-
-            {inspectorTab === "changes" ? (
-              <div key="changes" className="code-inspector-body tab-stage">
-                {!gitState?.isGitRepo ? (
-                  <div className="code-inspector-empty">{t.notGitRepo}</div>
-                ) : changedFilesCount === 0 ? (
-                  <div className="code-inspector-empty" style={{ color: "var(--ok)" }}>
-                    {t.workingTreeClean(gitState.branch)}
-                  </div>
-                ) : (
-                  <>
-                    {/* Per-file selectable changes list */}
-                    <div className="diff-file-list scroller">
-                      <button
-                        type="button"
-                        className={`diff-file-row ${selectedDiffFile === "__all__" ? "active" : ""}`}
-                        onClick={() => {
-                          setSelectedDiffFile("__all__");
-                          setConfirmDiscardPath(null);
-                        }}
-                      >
-                        <span className="diff-file-name">{t.codeAllChanges}</span>
-                        <span className="diff-file-stats">
-                          <span className="diff-stat-add">+{gitState.totalAdded}</span>
-                          <span className="diff-stat-del">-{gitState.totalRemoved}</span>
-                        </span>
-                      </button>
-
-                      {gitState.files.map((f) => {
-                        const isAttached = attachedSet.has(f.path);
-                        return (
-                          <div
-                            key={f.path}
-                            className={`diff-file-item ${selectedDiffFile === f.path ? "active" : ""}`}
-                          >
-                            <button
-                              type="button"
-                              className="diff-file-main"
-                              onClick={() => {
-                                setSelectedDiffFile(f.path);
-                                setConfirmDiscardPath(null);
-                              }}
-                            >
-                              <span className={`git-badge ${f.status === "A" || f.status === "??" ? "add" : f.status === "D" ? "del" : "mod"}`}>
-                                {f.status}
-                              </span>
-                              <span className="diff-file-name" title={f.path}>
-                                {f.path}
-                              </span>
-                              <span className="diff-file-stats">
-                                {f.added > 0 ? <span className="diff-stat-add">+{f.added}</span> : null}
-                                {f.removed > 0 ? <span className="diff-stat-del">-{f.removed}</span> : null}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              className={`tree-attach-btn ${isAttached ? "attached" : ""}`}
-                              onClick={() => toggleAttachFile(f.path)}
-                              title={t.codeAttachContext}
-                              aria-label={`${t.codeAttachContext}: ${f.path}`}
-                            >
-                              {isAttached ? <Check size={12} /> : <AtSign size={12} />}
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Per-file action bar when a single file is focused */}
-                    {activeFileDiffObj ? (
-                      <div className="diff-action-bar">
-                        <span className="diff-action-path" title={activeFileDiffObj.path}>
-                          {activeFileDiffObj.path}
-                        </span>
-                        <div className="diff-action-btns">
-                          <button
-                            type="button"
-                            className="btn-ghost"
-                            onClick={() => openRelPathInViewer(activeFileDiffObj.path)}
-                            title={t.codeOpenFile}
-                          >
-                            <FileCode2 size={13} />
-                          </button>
-                          {activeFileDiffObj.status !== "??" ? (
-                            confirmDiscardPath === activeFileDiffObj.path ? (
-                              <div className="diff-confirm-inline">
-                                <button
-                                  type="button"
-                                  className="btn-ghost"
-                                  style={{ color: "var(--danger)", fontWeight: 560 }}
-                                  onClick={() => void handleDiscardFile(activeFileDiffObj.path)}
-                                >
-                                  {t.codeConfirmDiscard}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-ghost"
-                                  onClick={() => setConfirmDiscardPath(null)}
-                                >
-                                  {t.codeCancel}
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                className="btn-ghost"
-                                onClick={() => setConfirmDiscardPath(activeFileDiffObj.path)}
-                                title={t.codeDiscardFile}
-                              >
-                                <Undo2 size={13} />
-                                {t.codeDiscardFile}
-                              </button>
-                            )
-                          ) : null}
-                        </div>
-                      </div>
-                    ) : null}
-
-                    {/* Colorized Diff Viewer */}
-                    <div className="diff-code-pane scroller">
-                      {!displayedDiffText ? (
-                        <div className="code-inspector-empty">{t.codeNoDiffForFile}</div>
-                      ) : (
-                        displayedDiffText.split("\n").map((line, idx) => {
-                          const cls =
-                            line.startsWith("+") && !line.startsWith("+++")
-                              ? "add"
-                              : line.startsWith("-") && !line.startsWith("---")
-                                ? "del"
-                                : line.startsWith("@@") || line.startsWith("diff --git")
-                                  ? "hunk"
-                                  : "";
-                          return (
-                            <span key={idx} className={`diff-line ${cls}`}>
-                              {line || " "}
-                            </span>
-                          );
-                        })
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-            ) : (
-              /* Files Tab: Searchable Tree + Line-Numbered Preview */
-              <div key="files" className="code-files-split tab-stage">
-                <div className="code-tree-pane">
-                  <div className="code-file-search">
-                    <Search size={13} />
-                    <input
-                      type="search"
-                      value={fileFilter}
-                      onChange={(e) => setFileFilter(e.target.value)}
-                      placeholder={t.codeFilterFiles}
-                      aria-label={t.codeFilterFiles}
-                    />
-                  </div>
-                  <div className="code-tree-scroll scroller">
-                    {filteredTree.length === 0 ? (
-                      <div className="code-inspector-empty">{t.noFilesVisible}</div>
-                    ) : (
-                      filteredTree.map((node) => (
-                        <FileTreeItem
-                          key={node.path}
-                          node={node}
-                          depth={0}
-                          selectedPath={selectedFile?.path || null}
-                          modifiedSet={modifiedSet}
-                          attachedSet={attachedSet}
-                          forceExpand={Boolean(fileFilter.trim())}
-                          attachTitle={t.codeAttachContext}
-                          onOpenFile={(n) => void handleOpenFile({ path: n.path, relPath: n.relPath })}
-                          onAttachFile={toggleAttachFile}
-                        />
-                      ))
-                    )}
-                  </div>
-                </div>
-
-                {selectedFile ? (
-                  <div className="code-preview-pane">
-                    <div className="diff-action-bar">
-                      <span className="diff-action-path" title={selectedFile.relPath}>
-                        {selectedFile.relPath}
-                      </span>
-                      <div className="diff-action-btns">
-                        <button
-                          type="button"
-                          className={`btn-ghost ${attachedSet.has(selectedFile.relPath) ? "toggle-pill active" : ""}`}
-                          onClick={() => toggleAttachFile(selectedFile.relPath)}
-                          title={t.codeAttachContext}
-                        >
-                          <AtSign size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          onClick={() => void copyText("file", fileContent)}
-                          title={t.copy}
-                        >
-                          {copiedKey === "file" ? <Check size={13} color="var(--ok)" /> : <Copy size={13} />}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          onClick={() => setSelectedFile(null)}
-                          aria-label={t.closeBtn}
-                        >
-                          <X size={13} />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="code-numbered-view scroller">
-                      {fileLines.map((line, i) => (
-                        <div key={i} className="code-num-row">
-                          <span className="code-num">{i + 1}</span>
-                          <span className="code-line-text">{line || " "}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            )}
-          </aside>
+          <CodeOverviewPanel
+            t={t}
+            view={panelView}
+            onChangeView={setPanelView}
+            gitState={gitState}
+            tree={tree}
+            attachedSet={attachedSet}
+            mcpServers={mcpServers}
+            subagents={subagents}
+            sideQuestions={sideQuestions}
+            shellTasks={shellTasks}
+            artifacts={artifacts}
+            onRefreshWorkspace={() => void loadWorkspace(dir)}
+            onCollapseInspector={() => setInspectorOpen(false)}
+            onOpenMcpSettings={onOpenMcpSettings}
+            onToggleAttachFile={toggleAttachFile}
+            onReadFile={(fp) => bridge.readWorkspaceFile(fp)}
+            onDiscardFile={handleDiscardFile}
+            onRunShellCommand={handleRunShell}
+            onStopShellCommand={handleStopShell}
+            onLaunchSubagent={handleLaunchSubagent}
+            onStopSubagent={handleStopSubagent}
+            onAskSideQuestion={handleAskSideQuestion}
+            onDeleteSideQuestion={handleDeleteSideQuestion}
+            onSaveNote={handleSaveNote}
+            workspaceDir={dir}
+          />
         ) : null}
       </div>
     </section>

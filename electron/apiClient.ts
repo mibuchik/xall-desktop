@@ -337,4 +337,57 @@ export class XaLLApiClient {
       this.controllers.delete(streamId);
     }
   }
+
+  async askQuickQuestion(params: {
+    settings: AppSettings;
+    model: string;
+    prompt: string;
+    workspaceDir: string;
+  }): Promise<{ answer: string; thinking?: string }> {
+    const { settings, model, prompt, workspaceDir } = params;
+    const base = settings.apiUrl.replace(/\/+$/, "");
+    const key = readApiKey(settings.keyPath);
+    if (!key) {
+      throw new Error(`XaLL API key missing at ${settings.keyPath}`);
+    }
+
+    const resp = await fetch(`${base}/v1/messages`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": key,
+      },
+      body: JSON.stringify({
+        model,
+        effort: "low",
+        max_tokens: 1536,
+        stream: false,
+        system: `Answer concisely and directly as a senior engineer helping with a quick side question in workspace '${workspaceDir}'.`,
+        messages: [{ role: "user", content: prompt }],
+      }),
+      signal: AbortSignal.timeout(90_000),
+    });
+
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
+      throw new Error(`XaLL API error (${resp.status}): ${errText.slice(0, 260)}`);
+    }
+
+    const data = (await resp.json()) as {
+      content?: Array<{ type?: string; text?: string; thinking?: string }>;
+    };
+    const blocks = data.content || [];
+    const thinking = blocks
+      .filter((b) => b.type === "thinking" && typeof b.thinking === "string")
+      .map((b) => b.thinking)
+      .join("\n")
+      .trim();
+    const answer = blocks
+      .filter((b) => b.type === "text" && typeof b.text === "string")
+      .map((b) => b.text)
+      .join("\n")
+      .trim();
+
+    return { answer: answer || "(empty response)", thinking: thinking || undefined };
+  }
 }

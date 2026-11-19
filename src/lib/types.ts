@@ -183,6 +183,35 @@ export interface CodeRunEvent {
   exitCode?: number;
 }
 
+export interface ShellTaskEvent {
+  taskId: string;
+  type: "stdout" | "stderr" | "exit" | "error";
+  chunk?: string;
+  exitCode?: number;
+}
+
+export interface WorkspaceArtifactEntry {
+  id: string;
+  title: string;
+  relPath: string;
+  fullPath?: string;
+  source: "repo" | "note";
+  updatedAt: number;
+  content?: string;
+}
+
+export interface SideQuestionRecord {
+  id: string;
+  workspaceDir: string;
+  title: string;
+  prompt: string;
+  answer: string;
+  thinking?: string;
+  model: string;
+  status: "loading" | "done" | "error";
+  createdAt: number;
+}
+
 export interface InitialStatePayload {
   threads: ChatThread[];
   projects: Project[];
@@ -238,6 +267,14 @@ export interface XaLLDesktopBridge {
   }): Promise<{ runId: string }>;
   stopCodeAgent(runId: string): Promise<void>;
   onCodeRunEvent(cb: (ev: CodeRunEvent) => void): () => void;
+  runShellCommand(params: { dir: string; command: string }): Promise<{ taskId: string }>;
+  stopShellCommand(taskId: string): Promise<void>;
+  onShellEvent(cb: (ev: ShellTaskEvent) => void): () => void;
+  listWorkspaceArtifacts(dir: string): Promise<WorkspaceArtifactEntry[]>;
+  saveWorkspaceNote(dir: string, title: string, content: string): Promise<WorkspaceArtifactEntry>;
+  listSideQuestions(dir: string): Promise<SideQuestionRecord[]>;
+  askSideQuestion(params: { dir: string; prompt: string; model?: string }): Promise<SideQuestionRecord>;
+  deleteSideQuestion(id: string): Promise<boolean>;
   windowControl(action: "minimize" | "maximize" | "close"): Promise<void>;
 }
 

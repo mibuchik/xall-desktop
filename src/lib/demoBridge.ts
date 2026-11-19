@@ -8,7 +8,10 @@ import type {
   CodeRunEvent,
   McpServerStatus,
   Project,
+  ShellTaskEvent,
+  SideQuestionRecord,
   StreamEvent,
+  WorkspaceArtifactEntry,
   XaLLDesktopBridge,
 } from "./types";
 
@@ -224,6 +227,69 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
 
   const streamListeners = new Set<(ev: StreamEvent) => void>();
   const codeListeners = new Set<(ev: CodeRunEvent) => void>();
+  const shellListeners = new Set<(ev: ShellTaskEvent) => void>();
+
+  let sideQuestions: SideQuestionRecord[] = [
+    {
+      id: "sq_demo_1",
+      workspaceDir: "~/projects/xall-desktop",
+      title: "Проверка генерации кода и streaming SSE",
+      prompt: "Как гарантировать, что AbortController освободит GPU-слот при обрыве SSE?",
+      thinking: "Check finally block in apiClient.ts and SingleGPUQueue lease release on CancelledError.",
+      answer: "В `electron/apiClient.ts` `AbortController` удаляется в `finally`, а на стороне `xall-api` FastAPI генератор освобождает семафор `SingleGPUQueue` внутри `finally` при `asyncio.CancelledError`.",
+      model: "xallmi-lem",
+      status: "done",
+      createdAt: now - 420_000,
+    },
+    {
+      id: "sq_demo_2",
+      workspaceDir: "~/projects/xall-desktop",
+      title: "Model Identification And Capabilities",
+      prompt: "Какие уровни Effort поддерживает XaLL API?",
+      answer: "Поддерживаются 7 уровней: `ultra_low`, `low`, `advanced`, `high`, `mega`, `ultra`, `over_ultra` + флаг `mega_think`.",
+      model: "xallmi-lem",
+      status: "done",
+      createdAt: now - 900_000,
+    },
+    {
+      id: "sq_demo_3",
+      workspaceDir: "~/projects/xall-desktop",
+      title: "Изоляция blob iframe для Артефактов",
+      prompt: "Почему нельзя добавлять allow-same-origin к allow-scripts?",
+      answer: "Комбинация `allow-scripts allow-same-origin` позволяет коду внутри iframe снять свой же атрибут `sandbox` и получить доступ к родительскому DOM.",
+      model: "xallmi-lem",
+      status: "done",
+      createdAt: now - 1600_000,
+    },
+  ];
+
+  let workspaceArtifacts: WorkspaceArtifactEntry[] = [
+    {
+      id: "note_demo_1",
+      title: "Xall Code Overview Panel Plan",
+      relPath: "plans/overview_panel.md",
+      source: "note",
+      updatedAt: now - 120_000,
+      content: "# Overview Panel\n\n- Review (per-file Git Diff)\n- Files (searchable tree + line numbers)\n- Terminal (live bash runner)\n- Side Questions & Subagents",
+    },
+    {
+      id: "repo:README.md",
+      title: "README",
+      relPath: "README.md",
+      fullPath: "/demo/README.md",
+      source: "repo",
+      updatedAt: now - 3600_000,
+      content: "# XaLL Desktop\n\nNative Linux/Wayland AI workspace for XaLLmi LeM and XaLLbi IoN.",
+    },
+    {
+      id: "note_demo_2",
+      title: "Xall Animations Plan",
+      relPath: "plans/animations.md",
+      source: "note",
+      updatedAt: now - 5400_000,
+      content: "# Expressive Spring Motion\n\nUses `@starting-style`, `transition-behavior: allow-discrete`, `overlay`, and inline `linear()` springs.",
+    },
+  ];
 
   const demoTree: CodeFileNode[] = [
     {
@@ -451,6 +517,57 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     onCodeRunEvent(cb) {
       codeListeners.add(cb);
       return () => codeListeners.delete(cb);
+    },
+    async runShellCommand({ command }) {
+      const taskId = `sh_${Date.now()}`;
+      setTimeout(() => {
+        for (const cb of shellListeners) {
+          cb({ taskId, type: "stdout", chunk: `$ ${command}\n4 passed (8 tests) in 0.34s\n` });
+          cb({ taskId, type: "exit", exitCode: 0 });
+        }
+      }, 120);
+      return { taskId };
+    },
+    async stopShellCommand() {},
+    onShellEvent(cb) {
+      shellListeners.add(cb);
+      return () => shellListeners.delete(cb);
+    },
+    async listWorkspaceArtifacts() {
+      return workspaceArtifacts;
+    },
+    async saveWorkspaceNote(_dir, title, content) {
+      const entry: WorkspaceArtifactEntry = {
+        id: `note_${Date.now()}`,
+        title,
+        relPath: `notes/${title}.md`,
+        source: "note",
+        updatedAt: Date.now(),
+        content,
+      };
+      workspaceArtifacts = [entry, ...workspaceArtifacts];
+      return entry;
+    },
+    async listSideQuestions() {
+      return sideQuestions;
+    },
+    async askSideQuestion({ dir, prompt, model }) {
+      const rec: SideQuestionRecord = {
+        id: `sq_${Date.now()}`,
+        workspaceDir: dir,
+        title: prompt.slice(0, 52),
+        prompt,
+        answer: "Demo preview answer. Run inside Electron with XaLL API active for live answers.",
+        model: model || settings.defaultModel,
+        status: "done",
+        createdAt: Date.now(),
+      };
+      sideQuestions = [rec, ...sideQuestions];
+      return rec;
+    },
+    async deleteSideQuestion(id) {
+      sideQuestions = sideQuestions.filter((q) => q.id !== id);
+      return true;
     },
     async windowControl() {},
   };

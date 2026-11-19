@@ -1,6 +1,21 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
-import { parseGitDiffByFile, resolveSafeRepoPath } from "../electron/codeRunner";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  ShellTaskRunner,
+  listRepoMarkdownArtifacts,
+  parseGitDiffByFile,
+  resolveSafeRepoPath,
+} from "../electron/codeRunner";
+
+const tmpDirs: string[] = [];
+
+afterEach(() => {
+  while (tmpDirs.length > 0) {
+    fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true });
+  }
+});
 
 describe("codeRunner git diff parser and path guard", () => {
   it("parses per-file diffs and computes exact +/- line counts", () => {
@@ -38,5 +53,37 @@ describe("codeRunner git diff parser and path guard", () => {
     expect(resolveSafeRepoPath(root, "/etc/passwd")).toBeNull();
     expect(resolveSafeRepoPath(root, "--force")).toBeNull();
     expect(resolveSafeRepoPath(root, "")).toBeNull();
+  });
+
+  it("lists markdown artifacts from repo root and docs while ignoring node_modules", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-art-scan-"));
+    tmpDirs.push(dir);
+    fs.writeFileSync(path.join(dir, "README.md"), "# Demo", "utf-8");
+    fs.mkdirSync(path.join(dir, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "docs", "xall_overview_plan.md"), "# Plan", "utf-8");
+    fs.mkdirSync(path.join(dir, "node_modules", "pkg"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "node_modules", "pkg", "README.md"), "ignore", "utf-8");
+
+    const found = listRepoMarkdownArtifacts(dir);
+    expect(found.map((f) => f.relPath).sort()).toEqual(["README.md", "docs/xall_overview_plan.md"]);
+    expect(found.find((f) => f.relPath === "docs/xall_overview_plan.md")?.title).toBe("Xall Overview Plan");
+  });
+
+  it("streams stdout and exit code from ShellTaskRunner", async () => {
+    const runner = new ShellTaskRunner();
+    const chunks: string[] = [];
+    const exitCode = await new Promise<number>((resolve) => {
+      runner.startCommand({
+        taskId: "t1",
+        dir: os.tmpdir(),
+        command: "printf 'hello-xall-terminal'",
+        onEvent: (ev) => {
+          if (ev.type === "stdout" && ev.chunk) chunks.push(ev.chunk);
+          if (ev.type === "exit") resolve(ev.exitCode ?? -1);
+        },
+      });
+    });
+    expect(exitCode).toBe(0);
+    expect(chunks.join("")).toBe("hello-xall-terminal");
   });
 });

@@ -13,8 +13,10 @@ import type {
 import { XaLLApiClient } from "./apiClient";
 import {
   CodeAgentRunner,
+  ShellTaskRunner,
   discardWorkspaceFile,
   inspectWorkspaceGit,
+  listRepoMarkdownArtifacts,
   readDirectoryTree,
   readSafeFile,
 } from "./codeRunner";
@@ -35,6 +37,7 @@ const store = new DesktopStore();
 const apiClient = new XaLLApiClient();
 const mcpHost = new McpHost();
 const codeRunner = new CodeAgentRunner();
+const shellRunner = new ShellTaskRunner();
 
 let mainWindow: BrowserWindow | null = null;
 let quickWindow: BrowserWindow | null = null;
@@ -490,6 +493,77 @@ function registerIpcHandlers(): void {
     codeRunner.stopRun(runId);
   });
 
+  ipcMain.handle("code:shell-run", (event, params: { dir: string; command: string }) => {
+    const taskId = `sh_${crypto.randomBytes(6).toString("hex")}`;
+    const sender = event.sender;
+    shellRunner.startCommand({
+      taskId,
+      dir: params.dir,
+      command: params.command,
+      onEvent: (ev) => {
+        if (!sender.isDestroyed()) {
+          sender.send("code:shell-event", ev);
+        }
+      },
+    });
+    return { taskId };
+  });
+  ipcMain.handle("code:shell-stop", (_ev, taskId: string) => {
+    shellRunner.stopCommand(taskId);
+  });
+
+  ipcMain.handle("code:list-artifacts", (_ev, dir: string) => {
+    const notes = store.listWorkspaceNotes(dir);
+    const repoDocs = listRepoMarkdownArtifacts(dir);
+    return [...notes, ...repoDocs];
+  });
+  ipcMain.handle("code:save-note", (_ev, dir: string, title: string, content: string) =>
+    store.addWorkspaceNote(dir, title, content),
+  );
+
+  ipcMain.handle("code:side-list", (_ev, dir: string) => store.listSideQuestions(dir));
+  ipcMain.handle("code:side-delete", (_ev, id: string) => store.deleteSideQuestion(id));
+  ipcMain.handle(
+    "code:side-ask",
+    async (_ev, params: { dir: string; prompt: string; model?: string }) => {
+      const settings = store.getSettings();
+      const model = params.model || settings.defaultModel;
+      const id = `sq_${crypto.randomBytes(6).toString("hex")}`;
+      const title = params.prompt.trim().replace(/\s+/g, " ").slice(0, 56) || "Side question";
+      try {
+        const res = await apiClient.askQuickQuestion({
+          settings,
+          model,
+          prompt: params.prompt,
+          workspaceDir: params.dir,
+        });
+        return store.upsertSideQuestion({
+          id,
+          workspaceDir: params.dir,
+          title,
+          prompt: params.prompt,
+          answer: res.answer,
+          thinking: res.thinking,
+          model,
+          status: "done",
+          createdAt: Date.now(),
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return store.upsertSideQuestion({
+          id,
+          workspaceDir: params.dir,
+          title,
+          prompt: params.prompt,
+          answer: `Error: ${msg}`,
+          model,
+          status: "error",
+          createdAt: Date.now(),
+        });
+      }
+    },
+  );
+
   ipcMain.handle("window:control", (event, action: "minimize" | "maximize" | "close") => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return;
@@ -539,6 +613,7 @@ if (!gotLock && !isSmokeTest) {
     isQuitting = true;
     mcpHost.shutdown();
     codeRunner.shutdown();
+    shellRunner.shutdown();
   });
 
   app.on("window-all-closed", () => {

@@ -5,6 +5,7 @@ import type {
   CodeRunEvent,
   EffortLevel,
   McpServerConfig,
+  ShellTaskEvent,
   StreamEvent,
   XaLLDesktopBridge,
 } from "../src/lib/types";
@@ -69,6 +70,19 @@ const bridge: XaLLDesktopBridge = {
     ipcRenderer.on("code:run-event", listener);
     return () => ipcRenderer.removeListener("code:run-event", listener);
   },
+
+  runShellCommand: (params) => ipcRenderer.invoke("code:shell-run", params),
+  stopShellCommand: (taskId) => ipcRenderer.invoke("code:shell-stop", taskId),
+  onShellEvent: (cb: (ev: ShellTaskEvent) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: ShellTaskEvent) => cb(payload);
+    ipcRenderer.on("code:shell-event", listener);
+    return () => ipcRenderer.removeListener("code:shell-event", listener);
+  },
+  listWorkspaceArtifacts: (dir) => ipcRenderer.invoke("code:list-artifacts", dir),
+  saveWorkspaceNote: (dir, title, content) => ipcRenderer.invoke("code:save-note", dir, title, content),
+  listSideQuestions: (dir) => ipcRenderer.invoke("code:side-list", dir),
+  askSideQuestion: (params) => ipcRenderer.invoke("code:side-ask", params),
+  deleteSideQuestion: (id) => ipcRenderer.invoke("code:side-delete", id),
 
   windowControl: (action) => ipcRenderer.invoke("window:control", action),
 };

@@ -140,6 +140,37 @@ export interface UiStrings {
   codeCopyDiff: string;
   codeOpenFile: string;
   codeNoDiffForFile: string;
+  // Code Overview right panel (Antigravity-style)
+  ovTitle: string;
+  ovBack: string;
+  ovReview: string;
+  ovFiles: string;
+  ovTerminal: string;
+  ovExtensions: string;
+  ovSubagents: string;
+  ovSideQuestions: string;
+  ovBackgroundTasks: string;
+  ovArtifacts: string;
+  ovSeeAll: string;
+  ovShowLess: string;
+  ovNoSubagents: string;
+  ovNoSideQuestions: string;
+  ovNoBackgroundTasks: string;
+  ovNoArtifacts: string;
+  ovLaunchSubagent: string;
+  ovSubagentPlaceholder: string;
+  ovAskSideQuestion: string;
+  ovSideQuestionPlaceholder: string;
+  ovTerminalPlaceholder: string;
+  ovTerminalRun: string;
+  ovTerminalEmpty: string;
+  ovOpenMcpSettings: string;
+  ovNoMcpConnected: string;
+  ovNewNote: string;
+  ovNoteTitlePlaceholder: string;
+  ovNoteBodyPlaceholder: string;
+  ovSaveNote: string;
+  ovThinking: string;
 
   // Settings dialog
   settingsTitle: string;
@@ -395,6 +426,36 @@ const RU: UiStrings = {
   codeCopyDiff: "Копировать diff",
   codeOpenFile: "Открыть файл",
   codeNoDiffForFile: "Для этого файла нет текстового diff (новый неотслеживаемый или бинарный файл).",
+  ovTitle: "Обзор",
+  ovBack: "Обзор",
+  ovReview: "Ревью",
+  ovFiles: "Файлы",
+  ovTerminal: "Терминал",
+  ovExtensions: "Расширения",
+  ovSubagents: "Субагенты",
+  ovSideQuestions: "Боковые вопросы",
+  ovBackgroundTasks: "Фоновые задачи",
+  ovArtifacts: "Артефакты",
+  ovSeeAll: "Показать все",
+  ovShowLess: "Свернуть",
+  ovNoSubagents: "Активных субагентов нет",
+  ovNoSideQuestions: "Боковых вопросов пока нет",
+  ovNoBackgroundTasks: "Фоновых задач пока нет",
+  ovNoArtifacts: "Markdown-артефактов пока нет",
+  ovLaunchSubagent: "Запустить субагента",
+  ovSubagentPlaceholder: "Задача для параллельного субагента (worktree)...",
+  ovAskSideQuestion: "Спросить",
+  ovSideQuestionPlaceholder: "Быстрый вопрос по коду (не сбивает основную задачу)...",
+  ovTerminalPlaceholder: "Команда bash в репозитории (например, git status или pytest)...",
+  ovTerminalRun: "Выполнить",
+  ovTerminalEmpty: "Введите команду снизу — вывод будет стримиться сюда и сохранится в «Фоновых задачах».",
+  ovOpenMcpSettings: "Настроить MCP",
+  ovNoMcpConnected: "Нет подключённых MCP-серверов.",
+  ovNewNote: "Новая заметка",
+  ovNoteTitlePlaceholder: "Заголовок плана или заметки...",
+  ovNoteBodyPlaceholder: "Markdown-содержимое...",
+  ovSaveNote: "Сохранить заметку",
+  ovThinking: "Ход мысли",
 
   settingsTitle: "Настройки XaLL Desktop",
   tabAppearance: "Внешний вид",
@@ -647,6 +708,36 @@ const EN: UiStrings = {
   codeCopyDiff: "Copy diff",
   codeOpenFile: "Open file",
   codeNoDiffForFile: "No text diff available for this file (untracked or binary).",
+  ovTitle: "Overview",
+  ovBack: "Overview",
+  ovReview: "Review",
+  ovFiles: "Files",
+  ovTerminal: "Terminal",
+  ovExtensions: "Extensions",
+  ovSubagents: "Subagents",
+  ovSideQuestions: "Side Questions",
+  ovBackgroundTasks: "Background Tasks",
+  ovArtifacts: "Artifacts",
+  ovSeeAll: "See all",
+  ovShowLess: "Show less",
+  ovNoSubagents: "No subagents yet",
+  ovNoSideQuestions: "No side questions yet",
+  ovNoBackgroundTasks: "No background tasks yet",
+  ovNoArtifacts: "No markdown artifacts found",
+  ovLaunchSubagent: "Launch subagent",
+  ovSubagentPlaceholder: "Task for a parallel worktree subagent...",
+  ovAskSideQuestion: "Ask",
+  ovSideQuestionPlaceholder: "Quick side question (won't interrupt main task)...",
+  ovTerminalPlaceholder: "Shell command in repo (e.g. git status or pytest)...",
+  ovTerminalRun: "Run",
+  ovTerminalEmpty: "Run a command below — live output streams here and stays tracked in Background Tasks.",
+  ovOpenMcpSettings: "Configure MCP",
+  ovNoMcpConnected: "No MCP servers connected.",
+  ovNewNote: "New note",
+  ovNoteTitlePlaceholder: "Plan or note title...",
+  ovNoteBodyPlaceholder: "Markdown content...",
+  ovSaveNote: "Save note",
+  ovThinking: "Thinking",
 
   settingsTitle: "XaLL Desktop Settings",
   tabAppearance: "Appearance",

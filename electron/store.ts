@@ -9,13 +9,25 @@ import type {
   EffortLevel,
   Project,
   ProjectFile,
+  SideQuestionRecord,
+  WorkspaceArtifactEntry,
 } from "../src/lib/types";
+
+interface StoredNote {
+  id: string;
+  workspaceDir: string;
+  title: string;
+  content: string;
+  updatedAt: number;
+}
 
 interface PersistedData {
   version: 1;
   settings: AppSettings;
   projects: Project[];
   threads: ChatThread[];
+  sideQuestions?: SideQuestionRecord[];
+  workspaceNotes?: StoredNote[];
 }
 
 export function defaultDataDir(): string {
@@ -69,6 +81,8 @@ export class DesktopStore {
         settings: { ...defaultSettings(), ...(parsed.settings || {}) },
         projects: Array.isArray(parsed.projects) ? parsed.projects : [],
         threads: Array.isArray(parsed.threads) ? parsed.threads : [],
+        sideQuestions: Array.isArray(parsed.sideQuestions) ? parsed.sideQuestions : [],
+        workspaceNotes: Array.isArray(parsed.workspaceNotes) ? parsed.workspaceNotes : [],
       };
     } catch {
       return fallback;
@@ -246,5 +260,65 @@ export class DesktopStore {
     p.updatedAt = Date.now();
     this.persist();
     return p;
+  }
+
+  listSideQuestions(workspaceDir: string): SideQuestionRecord[] {
+    const all = this.data.sideQuestions || [];
+    return all
+      .filter((q) => !workspaceDir || q.workspaceDir === workspaceDir)
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  upsertSideQuestion(rec: SideQuestionRecord): SideQuestionRecord {
+    const all = this.data.sideQuestions || [];
+    const idx = all.findIndex((q) => q.id === rec.id);
+    if (idx >= 0) all[idx] = rec;
+    else all.unshift(rec);
+    this.data.sideQuestions = all.slice(0, 60);
+    this.persist();
+    return rec;
+  }
+
+  deleteSideQuestion(id: string): boolean {
+    const all = this.data.sideQuestions || [];
+    const next = all.filter((q) => q.id !== id);
+    if (next.length === all.length) return false;
+    this.data.sideQuestions = next;
+    this.persist();
+    return true;
+  }
+
+  listWorkspaceNotes(workspaceDir: string): WorkspaceArtifactEntry[] {
+    return (this.data.workspaceNotes || [])
+      .filter((n) => n.workspaceDir === workspaceDir)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((n) => ({
+        id: n.id,
+        title: n.title,
+        relPath: `notes/${n.title}.md`,
+        source: "note" as const,
+        updatedAt: n.updatedAt,
+        content: n.content,
+      }));
+  }
+
+  addWorkspaceNote(workspaceDir: string, title: string, content: string): WorkspaceArtifactEntry {
+    const note: StoredNote = {
+      id: `note_${crypto.randomBytes(6).toString("hex")}`,
+      workspaceDir,
+      title: title.trim() || "Untitled Note",
+      content,
+      updatedAt: Date.now(),
+    };
+    this.data.workspaceNotes = [note, ...(this.data.workspaceNotes || [])].slice(0, 40);
+    this.persist();
+    return {
+      id: note.id,
+      title: note.title,
+      relPath: `notes/${note.title}.md`,
+      source: "note",
+      updatedAt: note.updatedAt,
+      content: note.content,
+    };
   }
 }

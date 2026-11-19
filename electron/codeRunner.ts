@@ -3,7 +3,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { CodeFileDiff, CodeFileNode, CodeGitState, CodeRunEvent, EffortLevel } from "../src/lib/types";
+import type {
+  CodeFileDiff,
+  CodeFileNode,
+  CodeGitState,
+  CodeRunEvent,
+  EffortLevel,
+  ShellTaskEvent,
+  WorkspaceArtifactEntry,
+} from "../src/lib/types";
 
 const execFileAsync = promisify(execFile);
 
@@ -328,6 +336,109 @@ export class CodeAgentRunner {
         // ignore
       }
       this.active.delete(runId);
+    }
+  }
+
+  shutdown(): void {
+    for (const [, proc] of this.active) {
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+    }
+    this.active.clear();
+  }
+}
+
+function humanizeDocTitle(filename: string): string {
+  const base = filename.replace(/\.md$/i, "");
+  if (base.toLowerCase() === "readme") return "README";
+  return base
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .trim();
+}
+
+export function listRepoMarkdownArtifacts(rootDir: string, limit = 24): WorkspaceArtifactEntry[] {
+  const found: WorkspaceArtifactEntry[] = [];
+  const walk = (dir: string, depth: number) => {
+    if (depth > 2 || found.length >= limit * 2) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (IGNORED_DIRS.has(entry.name)) continue;
+      if (entry.name.startsWith(".") && entry.name !== ".agents") continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, depth + 1);
+      } else if (/\.md$/i.test(entry.name)) {
+        try {
+          const st = fs.statSync(full);
+          const rel = path.relative(rootDir, full);
+          found.push({
+            id: `repo:${rel}`,
+            title: humanizeDocTitle(entry.name),
+            relPath: rel,
+            fullPath: full,
+            source: "repo",
+            updatedAt: st.mtimeMs,
+          });
+        } catch {
+          // ignore unreadable file
+        }
+      }
+    }
+  };
+  walk(rootDir, 0);
+  return found.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
+}
+
+export class ShellTaskRunner {
+  private active = new Map<string, ChildProcessWithoutNullStreams>();
+
+  startCommand(params: {
+    taskId: string;
+    dir: string;
+    command: string;
+    onEvent: (ev: ShellTaskEvent) => void;
+  }): void {
+    const { taskId, dir, command, onEvent } = params;
+    const shellBin = fs.existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
+    const proc = spawn(shellBin, ["-lc", command], {
+      cwd: dir,
+      env: { ...process.env, PWD: dir, NO_COLOR: "1" },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    this.active.set(taskId, proc);
+
+    proc.stdout.setEncoding("utf-8");
+    proc.stderr.setEncoding("utf-8");
+    proc.stdout.on("data", (chunk: string) => onEvent({ taskId, type: "stdout", chunk }));
+    proc.stderr.on("data", (chunk: string) => onEvent({ taskId, type: "stderr", chunk }));
+    proc.on("error", (err) => {
+      this.active.delete(taskId);
+      onEvent({ taskId, type: "error", chunk: err.message });
+    });
+    proc.on("close", (code) => {
+      this.active.delete(taskId);
+      onEvent({ taskId, type: "exit", exitCode: code ?? 0 });
+    });
+  }
+
+  stopCommand(taskId: string): void {
+    const proc = this.active.get(taskId);
+    if (proc) {
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+      this.active.delete(taskId);
     }
   }
 

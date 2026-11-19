@@ -595,6 +595,12 @@ export function App() {
               bridge={bridge}
               initialDir={settings.workspaceDir}
               recentDirs={settings.recentWorkspaces || []}
+              mcpServers={mcpServers}
+              defaultModel={settings.defaultModel}
+              onOpenMcpSettings={() => {
+                setSettingsInitialTab("mcp");
+                setSettingsOpen(true);
+              }}
               onWorkspaceDirChanged={(dir) => {
                 void bridge.saveSettings({ workspaceDir: dir }).then(setSettings);
               }}
