@@ -21,7 +21,6 @@ import {
   initWorkspaceGit,
   inspectWorkspaceGit,
   listInstalledSkills,
-  listRepoMarkdownArtifacts,
   readDirectoryTree,
   readSafeFile,
   readSkillContent,
@@ -462,9 +461,23 @@ function registerIpcHandlers(): void {
     return dir;
   });
 
-  ipcMain.handle("code:tree", (_ev, dir: string) => readDirectoryTree(dir));
+  ipcMain.handle("code:tree", (_ev, dir: string) => (dir ? readDirectoryTree(dir) : []));
   ipcMain.handle("code:read-file", (_ev, filePath: string) => readSafeFile(filePath));
-  ipcMain.handle("code:git", (_ev, dir: string) => inspectWorkspaceGit(dir, snapshotTracker));
+  ipcMain.handle("code:git", (_ev, dir: string) =>
+    dir
+      ? inspectWorkspaceGit(dir, snapshotTracker)
+      : {
+          isGitRepo: false,
+          mode: "snapshot" as const,
+          branch: "",
+          statusLines: [],
+          diff: "",
+          files: [],
+          totalAdded: 0,
+          totalRemoved: 0,
+          canInitGit: false,
+        },
+  );
   ipcMain.handle("code:discard-file", (_ev, dir: string, relPath: string) =>
     discardWorkspaceFile(dir, relPath, snapshotTracker),
   );
@@ -532,13 +545,13 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle("code:list-artifacts", (_ev, dir: string) => {
-    const notes = store.listWorkspaceNotes(dir);
-    const repoDocs = listRepoMarkdownArtifacts(dir);
-    return [...notes, ...repoDocs];
+    if (!dir) return [];
+    return store.listWorkspaceNotes(dir);
   });
   ipcMain.handle("code:save-note", (_ev, dir: string, title: string, content: string) =>
     store.addWorkspaceNote(dir, title, content),
   );
+  ipcMain.handle("code:delete-note", (_ev, id: string) => store.deleteWorkspaceNote(id));
 
   ipcMain.handle("code:side-list", (_ev, dir: string) => store.listSideQuestions(dir));
   ipcMain.handle("code:side-delete", (_ev, id: string) => store.deleteSideQuestion(id));

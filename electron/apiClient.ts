@@ -354,7 +354,7 @@ export class XaLLApiClient {
           break;
         }
 
-        // Execute local MCP tools and continue the Anthropic multi-turn loop
+        // Execute local MCP tools and continue the multi-turn loop
         const assistantBlocks: Array<Record<string, unknown>> = [];
         if (turnText) assistantBlocks.push({ type: "text", text: turnText });
         const toolResults: Array<Record<string, unknown>> = [];

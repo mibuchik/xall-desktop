@@ -192,7 +192,7 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     },
     {
       id: "thr_demo_2",
-      title: "Refactor Anthropic SSE parser edge cases",
+      title: "Refactor SSE parser edge cases",
       projectId: null,
       model: "xallbi-ion",
       effort: "mega",
@@ -271,24 +271,15 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     {
       id: "note_demo_1",
       title: "Xall Code Overview Panel Plan",
-      relPath: "plans/overview_panel.md",
+      relPath: "notes/Xall Code Overview Panel Plan.md",
       source: "note",
       updatedAt: now - 120_000,
-      content: "# Overview Panel\n\n- Review (per-file Git Diff)\n- Files (searchable tree + line numbers)\n- Terminal (live bash runner)\n- Side Questions & Subagents",
-    },
-    {
-      id: "repo:README.md",
-      title: "README",
-      relPath: "README.md",
-      fullPath: "/demo/README.md",
-      source: "repo",
-      updatedAt: now - 3600_000,
-      content: "# XaLL Desktop\n\nNative Linux/Wayland AI workspace for XaLLmi LeM and XaLLbi IoN.",
+      content: "# Overview Panel\n\n- Review (per-file Git & Snapshot Diff)\n- Files (searchable tree + line numbers)\n- Terminal (live bash runner)\n- Side Questions & Subagents",
     },
     {
       id: "note_demo_2",
       title: "Xall Animations Plan",
-      relPath: "plans/animations.md",
+      relPath: "notes/Xall Animations Plan.md",
       source: "note",
       updatedAt: now - 5400_000,
       content: "# Expressive Spring Motion\n\nUses `@starting-style`, `transition-behavior: allow-discrete`, `overlay`, and inline `linear()` springs.",
@@ -551,10 +542,14 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
   return {
     async getInitialState() {
       const params = new URLSearchParams(window.location.search);
+      const effectiveSettings =
+        params.get("noFolderDemo") === "1"
+          ? { ...settings, workspaceDir: "", recentWorkspaces: [] }
+          : settings;
       return {
         threads,
         projects,
-        settings,
+        settings: effectiveSettings,
         isQuickMode: params.get("mode") === "quick",
       };
     },
@@ -763,7 +758,8 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
       shellListeners.add(cb);
       return () => shellListeners.delete(cb);
     },
-    async listWorkspaceArtifacts() {
+    async listWorkspaceArtifacts(dir) {
+      if (!dir) return [];
       return workspaceArtifacts;
     },
     async saveWorkspaceNote(_dir, title, content) {
@@ -777,6 +773,10 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
       };
       workspaceArtifacts = [entry, ...workspaceArtifacts];
       return entry;
+    },
+    async deleteWorkspaceNote(id) {
+      workspaceArtifacts = workspaceArtifacts.filter((a) => a.id !== id);
+      return true;
     },
     async listSideQuestions() {
       return sideQuestions;

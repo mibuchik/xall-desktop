@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  FileText,
   FolderOpen,
   GitBranch,
   History,
@@ -97,13 +98,16 @@ function RunCard({
   t,
   run,
   onRerun,
+  onSaveArtifact,
 }: {
   t: UiStrings;
   run: AgentRunRecord;
   onRerun: (run: AgentRunRecord) => void;
+  onSaveArtifact?: (run: AgentRunRecord) => Promise<void>;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [savedArt, setSavedArt] = useState(false);
 
   const durationSec =
     run.finishedAt && run.startedAt
@@ -172,6 +176,22 @@ function RunCard({
             >
               {copied ? <Check size={13} color="var(--ok)" /> : <Copy size={13} />}
             </button>
+            {run.status !== "running" && run.output.trim() && onSaveArtifact ? (
+              <button
+                type="button"
+                className="btn-ghost"
+                style={{ padding: "4px 6px" }}
+                onClick={async () => {
+                  await onSaveArtifact(run);
+                  setSavedArt(true);
+                  setTimeout(() => setSavedArt(false), 1600);
+                }}
+                title={savedArt ? t.codeSavedArtifact : t.codeSaveArtifact}
+                aria-label={t.codeSaveArtifact}
+              >
+                {savedArt ? <Check size={13} color="var(--ok)" /> : <FileText size={13} />}
+              </button>
+            ) : null}
             {run.status !== "running" ? (
               <button
                 type="button"
@@ -342,7 +362,15 @@ export function CodeWorkspace({
   const attachedSet = useMemo(() => new Set(attachedFiles), [attachedFiles]);
 
   const loadWorkspace = async (targetDir: string) => {
-    if (!targetDir) return;
+    if (!targetDir) {
+      setTree([]);
+      setGitState(null);
+      setSideQuestions([]);
+      setArtifacts([]);
+      const nextSkills = await bridge.listSkills(undefined);
+      setSkills(nextSkills);
+      return;
+    }
     const [nextTree, nextGit, nextSide, nextArts, nextSkills] = await Promise.all([
       bridge.getWorkspaceTree(targetDir),
       bridge.getWorkspaceGit(targetDir),
@@ -605,9 +633,19 @@ export function CodeWorkspace({
   };
 
   const handleSaveNote = async (title: string, content: string): Promise<WorkspaceArtifactEntry> => {
-    const created = await bridge.saveWorkspaceNote(dir, title, content);
+    const created = await bridge.saveWorkspaceNote(dir || "__global__", title, content);
     setArtifacts((prev) => [created, ...prev]);
     return created;
+  };
+
+  const handleDeleteNote = async (id: string) => {
+    await bridge.deleteWorkspaceNote(id);
+    setArtifacts((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleSaveRunAsArtifact = async (run: AgentRunRecord) => {
+    const cleanTitle = run.prompt.replace(/\s+/g, " ").trim().slice(0, 56) || "Plan Artifact";
+    await handleSaveNote(cleanTitle, `# ${cleanTitle}\n\n${run.output}`);
   };
 
   const handleDiscardFile = async (relPath: string) => {
@@ -881,18 +919,21 @@ export function CodeWorkspace({
       {/* Compact Workspace Bar */}
       <header className="code-topbar">
         <div className="code-topbar-left">
-          <div className="code-repo-picker">
-            <FolderOpen size={15} color="var(--accent)" />
-            <SelectMenu
-              value={dir}
-              options={repoOptions}
-              onChange={switchDir}
-              ariaLabel={t.codeRecentRepos}
-              placement="down"
-            />
-          </div>
+          {dir ? (
+            <div className="code-repo-picker">
+              <FolderOpen size={15} color="var(--accent)" />
+              <SelectMenu
+                value={dir}
+                options={repoOptions}
+                onChange={switchDir}
+                ariaLabel={t.codeRecentRepos}
+                placement="down"
+              />
+            </div>
+          ) : null}
 
           <button type="button" className="btn-ghost" onClick={() => void handlePickFolder()}>
+            {!dir ? <FolderOpen size={14} color="var(--accent)" /> : null}
             {t.openFolder}
           </button>
 
@@ -968,7 +1009,36 @@ export function CodeWorkspace({
         <div className="code-agent-stage">
           <div className="code-timeline scroller">
             <div className="code-timeline-inner">
-              {runs.length === 0 ? (
+              {!dir && runs.length === 0 ? (
+                <div className="code-empty">
+                  <div className="hero-emblem">
+                    <FolderOpen size={24} color="var(--accent)" />
+                  </div>
+                  <h2>{t.codeNoFolderTitle}</h2>
+                  <p>{t.codeNoFolderDesc}</p>
+                  <div style={{ display: "flex", justifyContent: "center", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => void handlePickFolder()}
+                    >
+                      <FolderOpen size={14} />
+                      {t.openFolder}
+                    </button>
+                    {recentDirs.slice(0, 3).map((rd) => (
+                      <button
+                        key={rd}
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => switchDir(rd)}
+                        title={rd}
+                      >
+                        {shortDirName(rd)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : runs.length === 0 ? (
                 <div className="code-empty">
                   <div className="hero-emblem">
                     <Terminal size={24} color="var(--accent)" />
@@ -998,6 +1068,7 @@ export function CodeWorkspace({
                     key={run.id}
                     t={t}
                     run={run}
+                    onSaveArtifact={handleSaveRunAsArtifact}
                     onRerun={(r) =>
                       void startTask(r.prompt, {
                         modelSpec: r.modelSpec,
@@ -1195,6 +1266,7 @@ export function CodeWorkspace({
             onAskSideQuestion={handleAskSideQuestion}
             onDeleteSideQuestion={handleDeleteSideQuestion}
             onSaveNote={handleSaveNote}
+            onDeleteNote={handleDeleteNote}
             workspaceDir={dir}
           />
         ) : null}

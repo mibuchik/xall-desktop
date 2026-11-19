@@ -2217,6 +2217,8 @@ button {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
   padding: 14px 16px;
   background: var(--bg-canvas);
 }

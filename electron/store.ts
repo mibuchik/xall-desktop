@@ -48,7 +48,7 @@ export function defaultSettings(): AppSettings {
     defaultModel: "xallmi-lem",
     defaultEffort: "high",
     megaThink: false,
-    workspaceDir: os.homedir(),
+    workspaceDir: "",
     recentWorkspaces: [],
     theme: "warm-charcoal",
     language: "ru",
@@ -78,9 +78,18 @@ export class DesktopStore {
     }
     try {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, "utf-8")) as Partial<PersistedData>;
+      const mergedSettings: AppSettings = { ...defaultSettings(), ...(parsed.settings || {}) };
+      // Migrate legacy default where workspaceDir was auto-filled with os.homedir() before user picked a folder
+      if (
+        mergedSettings.workspaceDir &&
+        path.resolve(mergedSettings.workspaceDir) === path.resolve(os.homedir()) &&
+        (!Array.isArray(mergedSettings.recentWorkspaces) || mergedSettings.recentWorkspaces.length === 0)
+      ) {
+        mergedSettings.workspaceDir = "";
+      }
       return {
         version: 1,
-        settings: { ...defaultSettings(), ...(parsed.settings || {}) },
+        settings: mergedSettings,
         projects: Array.isArray(parsed.projects) ? parsed.projects : [],
         threads: Array.isArray(parsed.threads) ? parsed.threads : [],
         sideQuestions: Array.isArray(parsed.sideQuestions) ? parsed.sideQuestions : [],
@@ -322,5 +331,14 @@ export class DesktopStore {
       updatedAt: note.updatedAt,
       content: note.content,
     };
+  }
+
+  deleteWorkspaceNote(id: string): boolean {
+    const all = this.data.workspaceNotes || [];
+    const next = all.filter((n) => n.id !== id);
+    if (next.length === all.length) return false;
+    this.data.workspaceNotes = next;
+    this.persist();
+    return true;
   }
 }

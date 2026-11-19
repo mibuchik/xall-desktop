@@ -146,6 +146,10 @@ export interface UiStrings {
   snapshotResetBaseline: string;
   snapshotInitGit: string;
   snapshotLimitedHint: string;
+  codeNoFolderTitle: string;
+  codeNoFolderDesc: string;
+  codeSaveArtifact: string;
+  codeSavedArtifact: string;
   // Code Overview right panel
   ovTitle: string;
   ovBack: string;
@@ -478,6 +482,11 @@ const RU: UiStrings = {
   snapshotInitGit: "Инициализировать Git",
   snapshotLimitedHint:
     "Большая или домашняя папка: отслеживаются только файлы верхнего уровня и @-прикреплённые. Выберите папку проекта для полного ревью.",
+  codeNoFolderTitle: "Папка проекта не выбрана",
+  codeNoFolderDesc:
+    "Откройте папку с вашим проектом — XaLL Code покажет дерево файлов, Ревью (даже без Git), встроенный терминал и сохранит ваши артефакты и планы отдельно для этого проекта.",
+  codeSaveArtifact: "Сохранить в Артефакты",
+  codeSavedArtifact: "Сохранено в Артефакты",
   ovTitle: "Обзор",
   ovBack: "Обзор",
   ovReview: "Ревью",
@@ -498,7 +507,7 @@ const RU: UiStrings = {
   ovNoSubagents: "Активных субагентов нет",
   ovNoSideQuestions: "Боковых вопросов пока нет",
   ovNoBackgroundTasks: "Фоновых задач пока нет",
-  ovNoArtifacts: "Markdown-артефактов пока нет",
+  ovNoArtifacts: "Артефактов пока нет — сохраните результат запуска или нажмите +, чтобы создать план/заметку.",
   ovLaunchSubagent: "Запустить субагента",
   ovSubagentPlaceholder: "Задача для параллельного субагента (worktree)...",
   ovAskSideQuestion: "Спросить",
@@ -804,6 +813,11 @@ const EN: UiStrings = {
   snapshotInitGit: "Initialize Git",
   snapshotLimitedHint:
     "Broad or home directory detected: tracking top-level & @-attached files only. Open a specific project folder for full recursive review.",
+  codeNoFolderTitle: "No project folder selected",
+  codeNoFolderDesc:
+    "Open a project folder to inspect files, run Review diffs (even without Git), use the built-in terminal, and store plans & artifacts scoped to that workspace.",
+  codeSaveArtifact: "Save to Artifacts",
+  codeSavedArtifact: "Saved to Artifacts",
   ovTitle: "Overview",
   ovBack: "Overview",
   ovReview: "Review",
@@ -824,7 +838,7 @@ const EN: UiStrings = {
   ovNoSubagents: "No subagents yet",
   ovNoSideQuestions: "No side questions yet",
   ovNoBackgroundTasks: "No background tasks yet",
-  ovNoArtifacts: "No markdown artifacts found",
+  ovNoArtifacts: "No artifacts yet — save a run output or click + to create a plan or note.",
   ovLaunchSubagent: "Launch subagent",
   ovSubagentPlaceholder: "Task for a parallel worktree subagent...",
   ovAskSideQuestion: "Ask",

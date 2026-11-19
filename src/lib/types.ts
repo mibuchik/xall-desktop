@@ -327,6 +327,7 @@ export interface XaLLDesktopBridge {
   onShellEvent(cb: (ev: ShellTaskEvent) => void): () => void;
   listWorkspaceArtifacts(dir: string): Promise<WorkspaceArtifactEntry[]>;
   saveWorkspaceNote(dir: string, title: string, content: string): Promise<WorkspaceArtifactEntry>;
+  deleteWorkspaceNote(id: string): Promise<boolean>;
   listSideQuestions(dir: string): Promise<SideQuestionRecord[]>;
   askSideQuestion(params: { dir: string; prompt: string; model?: string }): Promise<SideQuestionRecord>;
   deleteSideQuestion(id: string): Promise<boolean>;

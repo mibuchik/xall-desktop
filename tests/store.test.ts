@@ -60,4 +60,33 @@ describe("DesktopStore", () => {
     expect(store.deleteProject(proj.id)).toBe(true);
     expect(store.getThread(thr.id)?.projectId).toBeNull();
   });
+
+  it("defaults workspaceDir to empty string, migrates legacy homedir default, and manages workspace artifacts", () => {
+    const store = makeTempStore();
+    expect(store.getSettings().workspaceDir).toBe("");
+
+    // Workspace notes / artifacts lifecycle
+    const note = store.addWorkspaceNote("/tmp/demo-proj", "Auth Plan", "# Plan\n- Step 1");
+    expect(store.listWorkspaceNotes("/tmp/demo-proj")).toHaveLength(1);
+    expect(store.listWorkspaceNotes("/tmp/other-proj")).toHaveLength(0);
+    expect(store.deleteWorkspaceNote(note.id)).toBe(true);
+    expect(store.listWorkspaceNotes("/tmp/demo-proj")).toHaveLength(0);
+
+    // Legacy homedir default migrates cleanly when recentWorkspaces is empty
+    const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-desktop-legacy-"));
+    tmpDirs.push(legacyDir);
+    const legacyFile = path.join(legacyDir, "state.json");
+    fs.writeFileSync(
+      legacyFile,
+      JSON.stringify({
+        version: 1,
+        settings: { workspaceDir: os.homedir(), recentWorkspaces: [] },
+        projects: [],
+        threads: [],
+      }),
+      "utf-8",
+    );
+    const migrated = new DesktopStore(legacyFile);
+    expect(migrated.getSettings().workspaceDir).toBe("");
+  });
 });

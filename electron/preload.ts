@@ -82,6 +82,7 @@ const bridge: XaLLDesktopBridge = {
   },
   listWorkspaceArtifacts: (dir) => ipcRenderer.invoke("code:list-artifacts", dir),
   saveWorkspaceNote: (dir, title, content) => ipcRenderer.invoke("code:save-note", dir, title, content),
+  deleteWorkspaceNote: (id) => ipcRenderer.invoke("code:delete-note", id),
   listSideQuestions: (dir) => ipcRenderer.invoke("code:side-list", dir),
   askSideQuestion: (params) => ipcRenderer.invoke("code:side-ask", params),
   deleteSideQuestion: (id) => ipcRenderer.invoke("code:side-delete", id),

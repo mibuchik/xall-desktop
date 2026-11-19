@@ -107,6 +107,7 @@ interface CodeOverviewPanelProps {
   onAskSideQuestion: (prompt: string) => Promise<SideQuestionRecord>;
   onDeleteSideQuestion: (id: string) => Promise<void>;
   onSaveNote: (title: string, content: string) => Promise<WorkspaceArtifactEntry>;
+  onDeleteNote: (id: string) => Promise<void>;
   workspaceDir: string;
 }
 
@@ -256,6 +257,7 @@ export function CodeOverviewPanel({
   onAskSideQuestion,
   onDeleteSideQuestion,
   onSaveNote,
+  onDeleteNote,
   workspaceDir,
 }: CodeOverviewPanelProps) {
   // Review state
@@ -1487,18 +1489,29 @@ export function CodeOverviewPanel({
             <>
               <div className="diff-file-list scroller">
                 {artifacts.map((art) => (
-                  <button
+                  <div
                     key={art.id}
-                    type="button"
-                    className={`diff-file-row ${activeArtifact?.id === art.id ? "active" : ""}`}
-                    onClick={() => setSelectedArtifactId(art.id)}
+                    className={`diff-file-item ${activeArtifact?.id === art.id ? "active" : ""}`}
                   >
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                    <button
+                      type="button"
+                      className="diff-file-main"
+                      onClick={() => setSelectedArtifactId(art.id)}
+                    >
                       <FileText size={13} className="ov-icon" />
                       <span className="ov-item-label">{art.title}</span>
-                    </span>
-                    <span className="chip">{art.source === "note" ? "note" : "md"}</span>
-                  </button>
+                    </button>
+                    <button
+                      type="button"
+                      className="tree-attach-btn"
+                      style={{ color: "var(--danger)" }}
+                      onClick={() => void onDeleteNote(art.id)}
+                      aria-label={t.removeItem(art.title)}
+                      title={t.removeItem(art.title)}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
                 ))}
               </div>
               {activeArtifact ? (
