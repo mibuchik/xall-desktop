@@ -212,6 +212,14 @@ export interface SideQuestionRecord {
   createdAt: number;
 }
 
+export interface SkillEntry {
+  id: string;
+  name: string;
+  description: string;
+  source: "global" | "repo";
+  filePath: string;
+}
+
 export interface InitialStatePayload {
   threads: ChatThread[];
   projects: Project[];
@@ -275,6 +283,8 @@ export interface XaLLDesktopBridge {
   listSideQuestions(dir: string): Promise<SideQuestionRecord[]>;
   askSideQuestion(params: { dir: string; prompt: string; model?: string }): Promise<SideQuestionRecord>;
   deleteSideQuestion(id: string): Promise<boolean>;
+  listSkills(workspaceDir?: string): Promise<SkillEntry[]>;
+  readSkill(skillId: string, workspaceDir?: string): Promise<{ content: string; skill: SkillEntry } | null>;
   windowControl(action: "minimize" | "maximize" | "close"): Promise<void>;
 }
 

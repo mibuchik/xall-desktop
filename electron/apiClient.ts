@@ -8,11 +8,73 @@ import type {
   StreamEvent,
   ToolCallRecord,
 } from "../src/lib/types";
+import { listInstalledSkills, readSkillContent, runSubagentOnce } from "./codeRunner";
 import type { McpHost } from "./mcpHost";
 
 const ARTIFACT_HINT =
   "When writing substantial standalone HTML/JS/CSS demos, SVG graphics, Mermaid diagrams, or complete self-contained modules intended for preview, you may wrap them in " +
   '<xall-artifact identifier="slug" type="html|svg|mermaid|markdown|code" title="Short Title">...</xall-artifact> or standard fenced code blocks.';
+
+const SUBAGENT_AND_SKILLS_GUIDE = [
+  "## Subagents & Skills Guide",
+  "- You have built-in tools `xall__spawn_subagent` and `xall__read_skill` in addition to any connected MCP tools.",
+  "- Use `xall__spawn_subagent` when a task benefits from delegating an isolated codebase investigation, verification pass, or independent coding sub-task to a background XaLL Code worker.",
+  "  * Each subagent starts with fresh context: provide a clear, self-contained `prompt` including goal, target paths, constraints, and expected output format.",
+  "  * Set `worktree: true` whenever the subagent will edit files so parallel work never collides with the main working tree.",
+  "  * Do NOT duplicate the subagent's work or spawn unnecessary subagents for trivial single-step questions; synthesize the returned result clearly for the user.",
+  "- Use `xall__read_skill` whenever the user's request matches an installed skill (or explicitly mentions `/skill <id>`) to load its `SKILL.md` instructions before proceeding.",
+].join("\n");
+
+const BUILTIN_TOOLS = [
+  {
+    name: "xall__spawn_subagent",
+    description:
+      "Delegate an independent coding, research, audit, or test task to an isolated XaLL Code subagent worker in the active workspace.",
+    input_schema: {
+      type: "object",
+      properties: {
+        description: {
+          type: "string",
+          description: "Short 3-6 word label summarizing the subagent's task.",
+        },
+        prompt: {
+          type: "string",
+          description: "Complete, self-contained actionable instructions for the subagent.",
+        },
+        worktree: {
+          type: "boolean",
+          description: "Run inside an isolated git worktree (recommended true when editing files).",
+        },
+        effort: {
+          type: "string",
+          enum: ["low", "advanced", "high", "mega"],
+          description: "Reasoning effort level for the subagent (defaults to high).",
+        },
+      },
+      required: ["description", "prompt"],
+    },
+  },
+  {
+    name: "xall__read_skill",
+    description: "Read the SKILL.md instructions of an installed skill by its ID before performing a specialized task.",
+    input_schema: {
+      type: "object",
+      properties: {
+        id: {
+          type: "string",
+          description: "Exact skill ID from the installed skills list (e.g., 'clean-code-engineer', 'diagnosing-bugs').",
+        },
+      },
+      required: ["id"],
+    },
+  },
+];
+
+function mapChatModelToCodeSpec(model: string): string {
+  if (model === "xallbi-ion") return "xall/xallbi-ion";
+  if (model === "xall-auto") return "xall/xall-auto";
+  return "xall/xallmi-lem";
+}
 
 function readApiKey(keyPath: string): string | null {
   try {
@@ -116,7 +178,15 @@ export class XaLLApiClient {
     const ctrl = new AbortController();
     this.controllers.set(streamId, ctrl);
 
-    const systemParts: string[] = [ARTIFACT_HINT];
+    const installedSkills = listInstalledSkills(settings.workspaceDir || undefined);
+    const systemParts: string[] = [ARTIFACT_HINT, SUBAGENT_AND_SKILLS_GUIDE];
+    if (installedSkills.length > 0) {
+      const skillLines = installedSkills
+        .slice(0, 40)
+        .map((s) => `- \`${s.id}\`${s.description ? `: ${s.description.slice(0, 140)}` : ""}`)
+        .join("\n");
+      systemParts.push(`Available installed skills (load via \`xall__read_skill\`):\n${skillLines}`);
+    }
     if (project) {
       if (project.systemPrompt) {
         systemParts.push(`Project instructions (${project.name}):\n${project.systemPrompt}`);
@@ -157,11 +227,14 @@ export class XaLLApiClient {
     }
 
     const mcpTools = mcpHost.getActiveTools();
-    const anthTools = mcpTools.map((t) => ({
-      name: t.fullName,
-      description: `[MCP:${t.serverName}] ${t.description}`,
-      input_schema: t.inputSchema,
-    }));
+    const anthTools = [
+      ...BUILTIN_TOOLS,
+      ...mcpTools.map((t) => ({
+        name: t.fullName,
+        description: `[MCP:${t.serverName}] ${t.description}`,
+        input_schema: t.inputSchema,
+      })),
+    ];
 
     let fullText = "";
     let fullThinking = "";
@@ -296,7 +369,7 @@ export class XaLLApiClient {
           assistantBlocks.push({ type: "tool_use", id: pt.id, name: pt.name, input: parsedArgs });
           const rec: ToolCallRecord = {
             id: pt.id,
-            serverName: "mcp",
+            serverName: pt.name.startsWith("xall__") ? "xall-core" : "mcp",
             toolName: pt.name,
             input: parsedArgs,
             status: "running",
@@ -304,7 +377,59 @@ export class XaLLApiClient {
           allToolCalls.push(rec);
           onEvent({ streamId, threadId, type: "tool_start", toolCall: { ...rec } });
 
-          const res = await mcpHost.callToolByFullName(pt.name, parsedArgs);
+          let res: { serverName: string; toolName: string; text: string; isError: boolean };
+          if (pt.name === "xall__read_skill") {
+            const skillId = typeof parsedArgs.id === "string" ? parsedArgs.id.trim() : "";
+            const loaded = skillId ? readSkillContent(skillId, settings.workspaceDir || undefined) : null;
+            res = loaded
+              ? {
+                  serverName: "xall-core",
+                  toolName: "read_skill",
+                  text: `# Skill: ${loaded.skill.name} (${loaded.skill.id})\nSource: ${loaded.skill.source}\n\n${loaded.content}`,
+                  isError: false,
+                }
+              : {
+                  serverName: "xall-core",
+                  toolName: "read_skill",
+                  text: `Skill '${skillId}' not found. Available IDs: ${installedSkills.map((s) => s.id).join(", ") || "none"}`,
+                  isError: true,
+                };
+          } else if (pt.name === "xall__spawn_subagent") {
+            const subPrompt = typeof parsedArgs.prompt === "string" ? parsedArgs.prompt.trim() : "";
+            if (!subPrompt) {
+              res = {
+                serverName: "xall-core",
+                toolName: "spawn_subagent",
+                text: "Missing required parameter: prompt",
+                isError: true,
+              };
+            } else {
+              const subEffort =
+                parsedArgs.effort === "low" ||
+                parsedArgs.effort === "advanced" ||
+                parsedArgs.effort === "high" ||
+                parsedArgs.effort === "mega"
+                  ? parsedArgs.effort
+                  : "high";
+              const subRes = await runSubagentOnce({
+                dir: settings.workspaceDir || process.cwd(),
+                prompt: subPrompt,
+                modelSpec: mapChatModelToCodeSpec(model),
+                effort: subEffort,
+                worktree: Boolean(parsedArgs.worktree),
+                signal: ctrl.signal,
+              });
+              res = {
+                serverName: "xall-core",
+                toolName: "spawn_subagent",
+                text: `[exit ${subRes.exitCode}]\n${subRes.output}`,
+                isError: !subRes.ok,
+              };
+            }
+          } else {
+            res = await mcpHost.callToolByFullName(pt.name, parsedArgs);
+          }
+
           rec.serverName = res.serverName;
           rec.toolName = res.toolName;
           rec.output = res.text;

@@ -10,6 +10,7 @@ import type {
   CodeRunEvent,
   EffortLevel,
   ShellTaskEvent,
+  SkillEntry,
   WorkspaceArtifactEntry,
 } from "../src/lib/types";
 
@@ -241,12 +242,19 @@ export async function discardWorkspaceFile(
   }
 }
 
+const CODE_SUBAGENT_PROMPT_HEADER = [
+  "[XaLL Orchestration Guide]",
+  "- For independent research, parallel edits, or isolated verification, call the `subagent` tool (`agent`, `description`, `prompt`, optional `sessionID` for follow-ups).",
+  "- New child sessions start fresh: pass complete context and non-overlapping file scopes; never sleep/poll waiting for a subagent — continue non-overlapping work or report launch and await `<subagent>` completion.",
+  "- When a task matches an available skill, load its instructions first with the `skill` tool (`id`).",
+].join("\n");
+
+export function resolveXallBin(): string {
+  return process.env.XALL_BIN || path.join(os.homedir(), ".local", "bin", "xall");
+}
+
 export class CodeAgentRunner {
   private active = new Map<string, ChildProcessWithoutNullStreams>();
-
-  private resolveXallBin(): string {
-    return process.env.XALL_BIN || path.join(os.homedir(), ".local", "bin", "xall");
-  }
 
   startRun(params: {
     runId: string;
@@ -272,7 +280,7 @@ export class CodeAgentRunner {
       worktree = false,
       onEvent,
     } = params;
-    const bin = this.resolveXallBin();
+    const bin = resolveXallBin();
     if (!fs.existsSync(bin)) {
       onEvent({
         runId,
@@ -304,7 +312,8 @@ export class CodeAgentRunner {
       }
     }
 
-    args.push(prompt);
+    const finalPrompt = continueSession ? prompt : `${CODE_SUBAGENT_PROMPT_HEADER}\n\n${prompt}`;
+    args.push(finalPrompt);
 
     const proc = spawn(bin, args, {
       cwd: dir,
@@ -452,4 +461,198 @@ export class ShellTaskRunner {
     }
     this.active.clear();
   }
+}
+
+export function parseSkillFrontmatter(raw: string, fallbackName: string): { name: string; description: string } {
+  const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!fmMatch) {
+    const heading = raw.match(/^#\s+(.+)$/m)?.[1]?.trim();
+    return { name: heading || fallbackName, description: "" };
+  }
+  const lines = fmMatch[1].split(/\r?\n/);
+  let name = fallbackName;
+  let description = "";
+  let collectingDesc = false;
+  const descLines: string[] = [];
+
+  for (const line of lines) {
+    if (collectingDesc) {
+      if (/^\s+/.test(line)) {
+        descLines.push(line.trim());
+        continue;
+      }
+      collectingDesc = false;
+    }
+    const nameMatch = line.match(/^name:\s*(.+)$/);
+    if (nameMatch) {
+      name = nameMatch[1].trim().replace(/^['"]|['"]$/g, "");
+      continue;
+    }
+    const descMatch = line.match(/^description:\s*(.*)$/);
+    if (descMatch) {
+      const val = descMatch[1].trim();
+      if (val === ">" || val === ">-" || val === "|" || val === "|-") {
+        collectingDesc = true;
+      } else {
+        description = val.replace(/^['"]|['"]$/g, "");
+      }
+    }
+  }
+  if (descLines.length > 0 && !description) {
+    description = descLines.join(" ").trim();
+  }
+  return { name: name || fallbackName, description };
+}
+
+function scanSkillsDirectory(baseDir: string, source: "global" | "repo"): SkillEntry[] {
+  if (!baseDir || !fs.existsSync(baseDir)) return [];
+  const entries: SkillEntry[] = [];
+  let children: fs.Dirent[];
+  try {
+    children = fs.readdirSync(baseDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  for (const child of children) {
+    if (child.name.startsWith(".")) continue;
+    const skillDir = path.join(baseDir, child.name);
+    try {
+      const st = fs.statSync(skillDir);
+      if (!st.isDirectory()) continue;
+      const skillFile = path.join(skillDir, "SKILL.md");
+      if (!fs.existsSync(skillFile)) continue;
+      const raw = fs.readFileSync(skillFile, "utf-8").slice(0, 8192);
+      const parsed = parseSkillFrontmatter(raw, child.name);
+      entries.push({
+        id: child.name,
+        name: parsed.name,
+        description: parsed.description,
+        source,
+        filePath: skillFile,
+      });
+    } catch {
+      // ignore unreadable or broken symlinks
+    }
+  }
+  return entries;
+}
+
+export function listInstalledSkills(workspaceDir?: string, globalSkillsDir?: string): SkillEntry[] {
+  const globalRoot = globalSkillsDir || path.join(os.homedir(), ".agents", "skills");
+  const byId = new Map<string, SkillEntry>();
+  for (const s of scanSkillsDirectory(globalRoot, "global")) {
+    byId.set(s.id, s);
+  }
+  if (workspaceDir) {
+    const repoRoot = path.join(workspaceDir, ".agents", "skills");
+    for (const s of scanSkillsDirectory(repoRoot, "repo")) {
+      byId.set(s.id, s);
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+export function readSkillContent(
+  skillId: string,
+  workspaceDir?: string,
+  globalSkillsDir?: string,
+): { content: string; skill: SkillEntry } | null {
+  const all = listInstalledSkills(workspaceDir, globalSkillsDir);
+  const found = all.find((s) => s.id === skillId || s.name === skillId);
+  if (!found) return null;
+  try {
+    const content = fs.readFileSync(found.filePath, "utf-8").slice(0, 64_000);
+    return { content, skill: found };
+  } catch {
+    return null;
+  }
+}
+
+export async function runSubagentOnce(params: {
+  dir: string;
+  prompt: string;
+  modelSpec: string;
+  effort?: EffortLevel;
+  worktree?: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<{ ok: boolean; exitCode: number; output: string }> {
+  const bin = resolveXallBin();
+  if (!fs.existsSync(bin)) {
+    return {
+      ok: false,
+      exitCode: 127,
+      output: `XaLL Code CLI binary not found at ${bin}. Set XALL_BIN or install xall-code.`,
+    };
+  }
+  const cwd = params.dir && fs.existsSync(params.dir) ? params.dir : os.homedir();
+  const effort = params.effort || "high";
+  const args = [
+    "--standalone",
+    "run",
+    "--archived",
+    "--auto",
+    "--thinking",
+    "--effort",
+    effort,
+    ...(params.worktree ? ["--worktree"] : []),
+    "-m",
+    params.modelSpec,
+    params.prompt,
+  ];
+
+  return await new Promise((resolve) => {
+    const proc = spawn(bin, args, {
+      cwd,
+      env: { ...process.env, PWD: cwd, NO_COLOR: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    const MAX_OUT = 24_000;
+    const append = (chunk: Buffer) => {
+      if (output.length < MAX_OUT) {
+        output += chunk.toString("utf-8").slice(0, MAX_OUT - output.length);
+      }
+    };
+    proc.stdout.on("data", append);
+    proc.stderr.on("data", append);
+
+    let finished = false;
+    const finish = (ok: boolean, exitCode: number, extra?: string) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (params.signal) params.signal.removeEventListener("abort", onAbort);
+      const finalOut = extra ? `${output}\n${extra}`.trim() : output.trim();
+      resolve({ ok, exitCode, output: finalOut || "(no output)" });
+    };
+
+    const onAbort = () => {
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+      finish(false, 130, "[subagent cancelled]");
+    };
+    if (params.signal) {
+      if (params.signal.aborted) {
+        onAbort();
+        return;
+      }
+      params.signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    const timer = setTimeout(() => {
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+      finish(false, 124, "[subagent timed out]");
+    }, params.timeoutMs ?? 180_000);
+
+    proc.on("error", (err) => finish(false, 1, err.message));
+    proc.on("close", (code) => finish((code ?? 0) === 0, code ?? 0));
+  });
 }

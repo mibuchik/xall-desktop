@@ -16,9 +16,11 @@ import {
   ShellTaskRunner,
   discardWorkspaceFile,
   inspectWorkspaceGit,
+  listInstalledSkills,
   listRepoMarkdownArtifacts,
   readDirectoryTree,
   readSafeFile,
+  readSkillContent,
 } from "./codeRunner";
 import { McpHost } from "./mcpHost";
 import { DesktopStore } from "./store";
@@ -563,6 +565,15 @@ function registerIpcHandlers(): void {
       }
     },
   );
+
+  ipcMain.handle("skills:list", (_ev, workspaceDir?: string) => {
+    const dir = workspaceDir || store.getSettings().workspaceDir || undefined;
+    return listInstalledSkills(dir);
+  });
+  ipcMain.handle("skills:read", (_ev, skillId: string, workspaceDir?: string) => {
+    const dir = workspaceDir || store.getSettings().workspaceDir || undefined;
+    return readSkillContent(skillId, dir);
+  });
 
   ipcMain.handle("window:control", (event, action: "minimize" | "maximize" | "close") => {
     const win = BrowserWindow.fromWebContents(event.sender);

@@ -1,8 +1,15 @@
-import { ArrowUp, BrainCircuit, Paperclip, Square, X } from "lucide-react";
-import { useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
+import { ArrowUp, BrainCircuit, Paperclip, Slash, Square, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { UiStrings } from "../lib/i18n";
-import type { Attachment, EffortLevel, Project } from "../lib/types";
+import {
+  getSlashSuggestions,
+  parseSlashInput,
+  type ParsedSlashCommand,
+  type SlashSuggestionItem,
+} from "../lib/slashCommands";
+import type { AppLanguage, Attachment, EffortLevel, Project, SkillEntry } from "../lib/types";
 import { SelectMenu, type SelectOption } from "./SelectMenu";
+import { SlashCommandMenu } from "./SlashCommandMenu";
 
 export const MODEL_OPTIONS = [
   { value: "xallmi-lem", label: "XaLLmi LeM (9B)" },
@@ -38,6 +45,8 @@ export function buildEffortSelectOptions(t: UiStrings): Array<SelectOption<Effor
 
 interface ComposerProps {
   t: UiStrings;
+  language: AppLanguage;
+  skills: SkillEntry[];
   model: string;
   effort: EffortLevel;
   megaThink: boolean;
@@ -45,10 +54,12 @@ interface ComposerProps {
   projects: Project[];
   isStreaming: boolean;
   demoOpenDropdown?: string | null;
+  demoSlashOpen?: boolean;
   onModelChange: (model: string) => void;
   onEffortChange: (effort: EffortLevel) => void;
   onMegaThinkChange: (next: boolean) => void;
   onProjectChange: (projectId: string | null) => void;
+  onSlashCommand: (cmd: ParsedSlashCommand) => Promise<boolean> | boolean;
   onSend: (content: string, attachments: Attachment[]) => void;
   onStop: () => void;
 }
@@ -75,6 +86,8 @@ async function readBrowserFile(file: File): Promise<Attachment> {
 
 export function Composer({
   t,
+  language,
+  skills,
   model,
   effort,
   megaThink,
@@ -82,17 +95,40 @@ export function Composer({
   projects,
   isStreaming,
   demoOpenDropdown,
+  demoSlashOpen,
   onModelChange,
   onEffortChange,
   onMegaThinkChange,
   onProjectChange,
+  onSlashCommand,
   onSend,
   onStop,
 }: ComposerProps) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(demoSlashOpen ? "/" : "");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashActiveIdx, setSlashActiveIdx] = useState(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const slashSuggestions = useMemo(
+    () =>
+      slashDismissed
+        ? []
+        : getSlashSuggestions({
+            input: text,
+            scope: "chat",
+            language,
+            skills,
+          }),
+    [text, slashDismissed, language, skills],
+  );
+  const slashOpen = slashSuggestions.length > 0;
+
+  useEffect(() => {
+    setSlashActiveIdx(0);
+  }, [text]);
 
   const modelOptions = buildModelSelectOptions(t);
   const effortOptions = buildEffortSelectOptions(t);
@@ -105,15 +141,68 @@ export function Composer({
     })),
   ];
 
-  const submit = () => {
-    const trimmed = text.trim();
+  const executeOrSubmit = async (rawText: string) => {
+    const trimmed = rawText.trim();
     if ((!trimmed && attachments.length === 0) || isStreaming) return;
+    const parsed = parseSlashInput(trimmed);
+    if (parsed) {
+      const handled = await onSlashCommand(parsed);
+      if (handled) {
+        setText("");
+        setSlashDismissed(false);
+        return;
+      }
+    }
     onSend(trimmed, attachments);
     setText("");
     setAttachments([]);
+    setSlashDismissed(false);
+  };
+
+  const submit = () => {
+    void executeOrSubmit(text);
+  };
+
+  const selectSlashItem = (item: SlashSuggestionItem, fromTab = false) => {
+    if (!fromTab && item.executeOnEnter) {
+      void executeOrSubmit(item.insertText);
+      return;
+    }
+    setText(item.insertText);
+    setSlashDismissed(false);
+    requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (slashOpen) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSlashActiveIdx((prev) => (prev + 1) % slashSuggestions.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSlashActiveIdx((prev) => (prev - 1 + slashSuggestions.length) % slashSuggestions.length);
+        return;
+      }
+      if (e.key === "Tab") {
+        e.preventDefault();
+        const item = slashSuggestions[slashActiveIdx];
+        if (item) selectSlashItem(item, true);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setSlashDismissed(true);
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        const item = slashSuggestions[slashActiveIdx];
+        if (item) selectSlashItem(item, false);
+        return;
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       submit();
@@ -148,6 +237,17 @@ export function Composer({
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
       >
+        {slashOpen ? (
+          <SlashCommandMenu
+            t={t}
+            listboxId="chat-slash-listbox"
+            items={slashSuggestions}
+            activeIndex={slashActiveIdx}
+            onHoverIndex={setSlashActiveIdx}
+            onSelect={(item) => selectSlashItem(item, false)}
+          />
+        ) : null}
+
         {attachments.length > 0 ? (
           <div className="msg-attachments" style={{ marginBottom: 2 }}>
             {attachments.map((att) => (
@@ -167,9 +267,19 @@ export function Composer({
         ) : null}
 
         <textarea
+          ref={textareaRef}
           className="composer-textarea scroller"
+          role="combobox"
+          aria-expanded={slashOpen}
+          aria-autocomplete="list"
+          aria-haspopup="listbox"
+          aria-controls={slashOpen ? "chat-slash-listbox" : undefined}
+          aria-activedescendant={slashOpen ? `chat-slash-listbox-opt-${slashActiveIdx}` : undefined}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setSlashDismissed(false);
+          }}
           onKeyDown={handleKeyDown}
           rows={2}
           placeholder={t.composerPlaceholder}
@@ -193,6 +303,19 @@ export function Composer({
               aria-label={t.attachFiles}
             >
               <Paperclip size={14} />
+            </button>
+            <button
+              type="button"
+              className={`btn-ghost ${slashOpen ? "active" : ""}`}
+              onClick={() => {
+                setSlashDismissed(false);
+                setText((prev) => (prev.startsWith("/") ? "" : "/"));
+                requestAnimationFrame(() => textareaRef.current?.focus());
+              }}
+              title={t.slashTriggerTitle}
+              aria-label={t.slashTriggerTitle}
+            >
+              <Slash size={13} />
             </button>
 
             <SelectMenu

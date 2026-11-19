@@ -13,20 +13,31 @@ import {
   PanelRightOpen,
   RefreshCw,
   RotateCcw,
+  Slash,
   Sparkles,
   Square,
   Terminal,
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { UiStrings } from "../lib/i18n";
+import {
+  buildSlashHelpMarkdown,
+  buildWorkflowPrompt,
+  getSlashSuggestions,
+  parseSlashInput,
+  type ParsedSlashCommand,
+  type SlashSuggestionItem,
+} from "../lib/slashCommands";
 import type {
+  AppLanguage,
   CodeFileNode,
   CodeGitState,
   EffortLevel,
   McpServerStatus,
   SideQuestionRecord,
+  SkillEntry,
   WorkspaceArtifactEntry,
   XaLLDesktopBridge,
 } from "../lib/types";
@@ -36,16 +47,20 @@ import {
   type ShellTaskRecord,
   type SubagentRunSummary,
 } from "./CodeOverviewPanel";
-import { buildEffortSelectOptions } from "./Composer";
+import { buildEffortSelectOptions, EFFORT_KEYS } from "./Composer";
 import { SelectMenu, type SelectOption } from "./SelectMenu";
+import { SlashCommandMenu } from "./SlashCommandMenu";
 
 interface CodeWorkspaceProps {
   t: UiStrings;
+  language: AppLanguage;
   bridge: XaLLDesktopBridge;
   initialDir: string;
   recentDirs: string[];
   mcpServers: McpServerStatus[];
   defaultModel: string;
+  demoSlashOpen?: boolean;
+  onOpenSettings: () => void;
   onOpenMcpSettings: () => void;
   onWorkspaceDirChanged: (dir: string) => void;
 }
@@ -191,11 +206,14 @@ function RunCard({
 
 export function CodeWorkspace({
   t,
+  language,
   bridge,
   initialDir,
   recentDirs,
   mcpServers,
   defaultModel,
+  demoSlashOpen,
+  onOpenSettings,
   onOpenMcpSettings,
   onWorkspaceDirChanged,
 }: CodeWorkspaceProps) {
@@ -206,6 +224,7 @@ export function CodeWorkspace({
   const [gitState, setGitState] = useState<CodeGitState | null>(null);
   const [sideQuestions, setSideQuestions] = useState<SideQuestionRecord[]>([]);
   const [artifacts, setArtifacts] = useState<WorkspaceArtifactEntry[]>([]);
+  const [skills, setSkills] = useState<SkillEntry[]>([]);
 
   const [inspectorOpen, setInspectorOpen] = useState(urlParams.get("codeInspector") !== "hidden");
   const [panelView, setPanelView] = useState<OverviewPanelView>(() => {
@@ -225,7 +244,10 @@ export function CodeWorkspace({
     return "overview";
   });
 
-  const [prompt, setPrompt] = useState("");
+  const [prompt, setPrompt] = useState(() => (demoSlashOpen ? "/" : ""));
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashActiveIdx, setSlashActiveIdx] = useState(0);
+  const codeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [attachedFiles, setAttachedFiles] = useState<string[]>(() =>
     urlParams.get("codeRunDemo") === "1" ? ["electron/apiClient.ts"] : [],
   );
@@ -319,17 +341,42 @@ export function CodeWorkspace({
 
   const loadWorkspace = async (targetDir: string) => {
     if (!targetDir) return;
-    const [nextTree, nextGit, nextSide, nextArts] = await Promise.all([
+    const [nextTree, nextGit, nextSide, nextArts, nextSkills] = await Promise.all([
       bridge.getWorkspaceTree(targetDir),
       bridge.getWorkspaceGit(targetDir),
       bridge.listSideQuestions(targetDir),
       bridge.listWorkspaceArtifacts(targetDir),
+      bridge.listSkills(targetDir),
     ]);
     setTree(nextTree);
     setGitState(nextGit);
     setSideQuestions(nextSide);
     setArtifacts(nextArts);
+    setSkills(nextSkills);
   };
+
+  const handleReadSkill = useCallback(
+    (skillId: string) => bridge.readSkill(skillId, dir),
+    [bridge, dir],
+  );
+
+  const slashSuggestions = useMemo(
+    () =>
+      slashDismissed
+        ? []
+        : getSlashSuggestions({
+            input: prompt,
+            scope: "code",
+            language,
+            skills,
+          }),
+    [prompt, slashDismissed, language, skills],
+  );
+  const slashOpen = slashSuggestions.length > 0;
+
+  useEffect(() => {
+    setSlashActiveIdx(0);
+  }, [prompt]);
 
   useEffect(() => {
     void loadWorkspace(dir);
@@ -568,10 +615,244 @@ export function CodeWorkspace({
     }
   };
 
+  const pushSystemNoticeCard = (title: string, body: string) => {
+    const now = Date.now();
+    setRuns((prev) => [
+      ...prev,
+      {
+        id: `sys_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        prompt: title,
+        modelSpec,
+        effort,
+        megaThink,
+        continueSession: false,
+        worktree: false,
+        files: [],
+        output: body,
+        status: "done",
+        exitCode: 0,
+        startedAt: now,
+        finishedAt: now,
+      },
+    ]);
+  };
+
+  const executeCodeSlash = async (cmd: ParsedSlashCommand): Promise<boolean> => {
+    const { command, args } = cmd;
+
+    // Panel navigation commands
+    if (command === "overview") {
+      setInspectorOpen(true);
+      setPanelView("overview");
+      return true;
+    }
+    if (command === "review") {
+      setInspectorOpen(true);
+      setPanelView("review");
+      if (args) {
+        const expanded = buildWorkflowPrompt("review", args, language);
+        if (expanded) void startTask(expanded);
+      }
+      return true;
+    }
+    if (command === "files") {
+      setInspectorOpen(true);
+      setPanelView("files");
+      return true;
+    }
+    if (command === "terminal") {
+      setInspectorOpen(true);
+      setPanelView("terminal");
+      if (args) {
+        void handleRunShell(args);
+      }
+      return true;
+    }
+    if (command === "extensions" || command === "skills") {
+      setInspectorOpen(true);
+      setPanelView("extensions");
+      return true;
+    }
+    if (command === "tasks") {
+      setInspectorOpen(true);
+      setPanelView("background-tasks");
+      return true;
+    }
+    if (command === "artifacts") {
+      setInspectorOpen(true);
+      setPanelView("artifacts");
+      return true;
+    }
+
+    // Delegation & Side Q&A
+    if (command === "subagent") {
+      setInspectorOpen(true);
+      setPanelView("subagents");
+      if (args) {
+        void handleLaunchSubagent(args);
+      }
+      return true;
+    }
+    if (command === "side") {
+      setInspectorOpen(true);
+      setPanelView("side-questions");
+      if (args) {
+        void handleAskSideQuestion(args);
+      }
+      return true;
+    }
+    if (command === "skill") {
+      const m = args.match(/^([^\s]+)(?:\s+([\s\S]*))?$/);
+      if (!m) {
+        setInspectorOpen(true);
+        setPanelView("extensions");
+        return true;
+      }
+      const skillId = m[1];
+      const taskBody = (m[2] || "").trim();
+      const loaded = await bridge.readSkill(skillId, dir);
+      if (!loaded) {
+        pushSystemNoticeCard(
+          `/skill ${skillId}`,
+          language === "ru"
+            ? `Скилл «${skillId}» не найден. Доступные: ${skills.map((s) => s.id).join(", ") || "нет"}`
+            : `Skill '${skillId}' not found. Available: ${skills.map((s) => s.id).join(", ") || "none"}`,
+        );
+        return true;
+      }
+      const combinedPrompt = [
+        `[Skill loaded: ${loaded.skill.name} (${loaded.skill.id})]`,
+        loaded.content.slice(0, 12_000),
+        "",
+        taskBody ||
+          (language === "ru"
+            ? "Примени правила этого скилла к текущему репозиторию."
+            : "Apply this skill's rules to the current repository."),
+      ].join("\n");
+      void startTask(combinedPrompt);
+      return true;
+    }
+
+    // Session & toggle commands
+    if (command === "clear") {
+      setRuns([]);
+      return true;
+    }
+    if (command === "worktree") {
+      setWorktree((v) => !v);
+      return true;
+    }
+    if (command === "continue") {
+      setContinueSession((v) => !v);
+      return true;
+    }
+    if (command === "megathink") {
+      setMegaThink((v) => !v);
+      return true;
+    }
+    if (command === "model") {
+      const low = args.toLowerCase();
+      if (low.includes("ion") || low.includes("35")) {
+        setModelSpec("xall-turbo/xallbi-ion");
+      } else if (low.includes("lem") || low.includes("9")) {
+        setModelSpec("xall-turbo/xallmi-lem");
+      } else {
+        setModelSpec((cur) =>
+          cur === CODE_MODELS[0].value ? CODE_MODELS[1].value : CODE_MODELS[0].value,
+        );
+      }
+      return true;
+    }
+    if (command === "effort") {
+      const normalized = args.toLowerCase() as EffortLevel;
+      if (EFFORT_KEYS.includes(normalized)) {
+        setEffort(normalized);
+      } else {
+        pushSystemNoticeCard(`/effort`, `Доступные уровни: ${EFFORT_KEYS.join(", ")}`);
+      }
+      return true;
+    }
+    if (command === "settings") {
+      onOpenSettings();
+      return true;
+    }
+    if (command === "mcp") {
+      onOpenMcpSettings();
+      return true;
+    }
+    if (command === "help") {
+      pushSystemNoticeCard("/help", buildSlashHelpMarkdown("code", language));
+      return true;
+    }
+
+    // AI Workflow commands (/plan, /grill, /fix, /test, /explain, /refactor, /compact)
+    const workflow = buildWorkflowPrompt(command, args, language);
+    if (workflow) {
+      void startTask(workflow);
+      return true;
+    }
+
+    return false;
+  };
+
+  const submitPromptInput = async (rawText: string) => {
+    const clean = rawText.trim();
+    if (!clean) return;
+    const parsed = parseSlashInput(clean);
+    if (parsed) {
+      const handled = await executeCodeSlash(parsed);
+      if (handled) {
+        setPrompt("");
+        setSlashDismissed(false);
+        return;
+      }
+    }
+    await startTask(clean);
+  };
+
+  const selectSlashItem = (item: SlashSuggestionItem, fromTab = false) => {
+    if (!fromTab && item.executeOnEnter) {
+      void submitPromptInput(item.insertText);
+      return;
+    }
+    setPrompt(item.insertText);
+    setSlashDismissed(false);
+    requestAnimationFrame(() => codeTextareaRef.current?.focus());
+  };
+
   const handleComposerKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (slashOpen) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSlashActiveIdx((prev) => (prev + 1) % slashSuggestions.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSlashActiveIdx((prev) => (prev - 1 + slashSuggestions.length) % slashSuggestions.length);
+        return;
+      }
+      if (e.key === "Tab") {
+        e.preventDefault();
+        const item = slashSuggestions[slashActiveIdx];
+        if (item) selectSlashItem(item, true);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setSlashDismissed(true);
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        const item = slashSuggestions[slashActiveIdx];
+        if (item) selectSlashItem(item, false);
+        return;
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      void startTask(prompt);
+      void submitPromptInput(prompt);
     }
   };
 
@@ -707,9 +988,20 @@ export function CodeWorkspace({
             </div>
           </div>
 
-          {/* Floating Claude/Codex-style Code Composer */}
+          {/* Floating Code Composer */}
           <div className="composer-wrap">
             <div className={`composer-box ${activeRunId ? "is-streaming" : ""}`}>
+              {slashOpen ? (
+                <SlashCommandMenu
+                  t={t}
+                  listboxId="code-slash-listbox"
+                  items={slashSuggestions}
+                  activeIndex={slashActiveIdx}
+                  onHoverIndex={setSlashActiveIdx}
+                  onSelect={(item) => selectSlashItem(item, false)}
+                />
+              ) : null}
+
               {attachedFiles.length > 0 ? (
                 <div className="msg-attachments" style={{ marginBottom: 2 }}>
                   {attachedFiles.map((relPath) => (
@@ -730,10 +1022,20 @@ export function CodeWorkspace({
               ) : null}
 
               <textarea
+                ref={codeTextareaRef}
                 className="composer-textarea scroller"
+                role="combobox"
+                aria-expanded={slashOpen}
+                aria-autocomplete="list"
+                aria-haspopup="listbox"
+                aria-controls={slashOpen ? "code-slash-listbox" : undefined}
+                aria-activedescendant={slashOpen ? `code-slash-listbox-opt-${slashActiveIdx}` : undefined}
                 rows={2}
                 value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
+                onChange={(e) => {
+                  setPrompt(e.target.value);
+                  setSlashDismissed(false);
+                }}
                 onKeyDown={handleComposerKeyDown}
                 placeholder={t.codePromptPlaceholder}
                 aria-label={t.codePromptPlaceholder}
@@ -741,6 +1043,19 @@ export function CodeWorkspace({
 
               <div className="composer-bar">
                 <div className="composer-controls">
+                  <button
+                    type="button"
+                    className={`btn-ghost ${slashOpen ? "active" : ""}`}
+                    onClick={() => {
+                      setSlashDismissed(false);
+                      setPrompt((prev) => (prev.startsWith("/") ? "" : "/"));
+                      requestAnimationFrame(() => codeTextareaRef.current?.focus());
+                    }}
+                    title={t.slashTriggerTitle}
+                    aria-label={t.slashTriggerTitle}
+                  >
+                    <Slash size={13} />
+                  </button>
                   <SelectMenu
                     value={modelSpec}
                     options={CODE_MODELS}
@@ -803,7 +1118,7 @@ export function CodeWorkspace({
                     type="button"
                     className="send-btn"
                     disabled={!prompt.trim()}
-                    onClick={() => void startTask(prompt)}
+                    onClick={() => void submitPromptInput(prompt)}
                     aria-label={t.runCodeAgent}
                     title={t.runCodeAgent}
                   >
@@ -815,7 +1130,7 @@ export function CodeWorkspace({
           </div>
         </div>
 
-        {/* Antigravity-style Right Overview & Drill-Down Inspector Panel */}
+        {/* Right Overview & Drill-Down Inspector Panel */}
         {inspectorOpen ? (
           <CodeOverviewPanel
             t={t}
@@ -825,6 +1140,7 @@ export function CodeWorkspace({
             tree={tree}
             attachedSet={attachedSet}
             mcpServers={mcpServers}
+            skills={skills}
             subagents={subagents}
             sideQuestions={sideQuestions}
             shellTasks={shellTasks}
@@ -832,6 +1148,12 @@ export function CodeWorkspace({
             onRefreshWorkspace={() => void loadWorkspace(dir)}
             onCollapseInspector={() => setInspectorOpen(false)}
             onOpenMcpSettings={onOpenMcpSettings}
+            onReadSkill={handleReadSkill}
+            onInsertSkillCommand={(skillId) => {
+              setSlashDismissed(true);
+              setPrompt(`/skill ${skillId} `);
+              requestAnimationFrame(() => codeTextareaRef.current?.focus());
+            }}
             onToggleAttachFile={toggleAttachFile}
             onReadFile={(fp) => bridge.readWorkspaceFile(fp)}
             onDiscardFile={handleDiscardFile}

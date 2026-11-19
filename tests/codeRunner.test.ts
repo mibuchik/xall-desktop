@@ -4,8 +4,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ShellTaskRunner,
+  listInstalledSkills,
   listRepoMarkdownArtifacts,
   parseGitDiffByFile,
+  parseSkillFrontmatter,
+  readSkillContent,
   resolveSafeRepoPath,
 } from "../electron/codeRunner";
 
@@ -85,5 +88,38 @@ describe("codeRunner git diff parser and path guard", () => {
     });
     expect(exitCode).toBe(0);
     expect(chunks.join("")).toBe("hello-xall-terminal");
+  });
+
+  it("parses YAML skill frontmatter and scans global + repo skills safely", () => {
+    const parsed = parseSkillFrontmatter(
+      "---\nname: skill-router\ndescription: >-\n  First line\n  second line.\n---\n# Body\n",
+      "fallback",
+    );
+    expect(parsed).toEqual({ name: "skill-router", description: "First line second line." });
+
+    const globalDir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-skills-global-"));
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-skills-repo-"));
+    tmpDirs.push(globalDir, repoDir);
+
+    fs.mkdirSync(path.join(globalDir, "alpha-skill"), { recursive: true });
+    fs.writeFileSync(
+      path.join(globalDir, "alpha-skill", "SKILL.md"),
+      "---\nname: alpha-skill\ndescription: Global alpha\n---\nGlobal body",
+      "utf-8",
+    );
+    fs.mkdirSync(path.join(repoDir, ".agents", "skills", "alpha-skill"), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, ".agents", "skills", "alpha-skill", "SKILL.md"),
+      "---\nname: alpha-skill\ndescription: Repo override\n---\nRepo body",
+      "utf-8",
+    );
+
+    const skills = listInstalledSkills(repoDir, globalDir);
+    expect(skills).toHaveLength(1);
+    expect(skills[0]).toMatchObject({ id: "alpha-skill", description: "Repo override", source: "repo" });
+
+    const loaded = readSkillContent("alpha-skill", repoDir, globalDir);
+    expect(loaded?.content).toContain("Repo body");
+    expect(readSkillContent("../../etc/passwd", repoDir, globalDir)).toBeNull();
   });
 });

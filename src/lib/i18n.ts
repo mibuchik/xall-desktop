@@ -140,13 +140,18 @@ export interface UiStrings {
   codeCopyDiff: string;
   codeOpenFile: string;
   codeNoDiffForFile: string;
-  // Code Overview right panel (Antigravity-style)
+  // Code Overview right panel
   ovTitle: string;
   ovBack: string;
   ovReview: string;
   ovFiles: string;
   ovTerminal: string;
   ovExtensions: string;
+  ovSkills: string;
+  ovSkillsSearch: string;
+  ovNoSkills: string;
+  ovUseSkill: string;
+  ovMcpSection: string;
   ovSubagents: string;
   ovSideQuestions: string;
   ovBackgroundTasks: string;
@@ -171,6 +176,14 @@ export interface UiStrings {
   ovNoteBodyPlaceholder: string;
   ovSaveNote: string;
   ovThinking: string;
+  // Slash command menu
+  slashMenuLabel: string;
+  slashMenuKeysHint: string;
+  slashCatPanel: string;
+  slashCatAgent: string;
+  slashCatWorkflow: string;
+  slashCatSession: string;
+  slashTriggerTitle: string;
 
   // Settings dialog
   settingsTitle: string;
@@ -432,6 +445,11 @@ const RU: UiStrings = {
   ovFiles: "Файлы",
   ovTerminal: "Терминал",
   ovExtensions: "Расширения",
+  ovSkills: "Скиллы",
+  ovSkillsSearch: "Фильтр скиллов...",
+  ovNoSkills: "Установленные скиллы (~/.agents/skills) не найдены.",
+  ovUseSkill: "Вставить /skill",
+  ovMcpSection: "MCP-серверы",
   ovSubagents: "Субагенты",
   ovSideQuestions: "Боковые вопросы",
   ovBackgroundTasks: "Фоновые задачи",
@@ -456,6 +474,13 @@ const RU: UiStrings = {
   ovNoteBodyPlaceholder: "Markdown-содержимое...",
   ovSaveNote: "Сохранить заметку",
   ovThinking: "Ход мысли",
+  slashMenuLabel: "Команды",
+  slashMenuKeysHint: "↑↓ выбор · Tab вставка · Enter выполнить · Esc",
+  slashCatPanel: "Панель",
+  slashCatAgent: "Агенты и скиллы",
+  slashCatWorkflow: "AI-воркфлоу",
+  slashCatSession: "Сессия и режимы",
+  slashTriggerTitle: "Открыть список / команд",
 
   settingsTitle: "Настройки XaLL Desktop",
   tabAppearance: "Внешний вид",
@@ -469,7 +494,7 @@ const RU: UiStrings = {
   themes: {
     "warm-charcoal": {
       name: "Warm Charcoal",
-      desc: "Тёплый уголь в стиле Claude и приглушённый минеральный бирюзовый",
+      desc: "Тёплый графитовый уголь и приглушённый минеральный бирюзовый",
     },
     "linear-graphite": {
       name: "Linear Graphite",
@@ -492,7 +517,7 @@ const RU: UiStrings = {
   closeBtn: "Закрыть",
   mcpConfigPrefix: "Конфиг:",
   reloadAll: "Перезагрузить все",
-  noMcpServers: "Локальные stdio MCP-серверы пока не добавлены. Формат полностью совместим с claude_desktop_config.json.",
+  noMcpServers: "Локальные stdio MCP-серверы пока не добавлены. Используется стандартный формат mcpServers JSON.",
   mcpToolsCount: (n) => `${n} ${ruToolsWord(n)}`,
   enable: "Включить",
   disable: "Выключить",
@@ -714,6 +739,11 @@ const EN: UiStrings = {
   ovFiles: "Files",
   ovTerminal: "Terminal",
   ovExtensions: "Extensions",
+  ovSkills: "Skills",
+  ovSkillsSearch: "Filter skills...",
+  ovNoSkills: "No installed skills found in ~/.agents/skills.",
+  ovUseSkill: "Insert /skill",
+  ovMcpSection: "MCP Servers",
   ovSubagents: "Subagents",
   ovSideQuestions: "Side Questions",
   ovBackgroundTasks: "Background Tasks",
@@ -738,6 +768,13 @@ const EN: UiStrings = {
   ovNoteBodyPlaceholder: "Markdown content...",
   ovSaveNote: "Save note",
   ovThinking: "Thinking",
+  slashMenuLabel: "Commands",
+  slashMenuKeysHint: "↑↓ select · Tab fill · Enter run · Esc",
+  slashCatPanel: "Panel",
+  slashCatAgent: "Agents & Skills",
+  slashCatWorkflow: "AI Workflows",
+  slashCatSession: "Session & Modes",
+  slashTriggerTitle: "Open / slash commands",
 
   settingsTitle: "XaLL Desktop Settings",
   tabAppearance: "Appearance",
@@ -751,7 +788,7 @@ const EN: UiStrings = {
   themes: {
     "warm-charcoal": {
       name: "Warm Charcoal",
-      desc: "Claude-inspired warm dark charcoal & muted mineral teal",
+      desc: "Warm dark charcoal & muted mineral teal",
     },
     "linear-graphite": {
       name: "Linear Graphite",
@@ -774,7 +811,7 @@ const EN: UiStrings = {
   closeBtn: "Close",
   mcpConfigPrefix: "Config:",
   reloadAll: "Reload all",
-  noMcpServers: "No local stdio MCP servers registered yet. Same schema as claude_desktop_config.json.",
+  noMcpServers: "No local stdio MCP servers registered yet. Uses standard mcpServers JSON schema.",
   mcpToolsCount: (n) => `${n} ${n === 1 ? "tool" : "tools"}`,
   enable: "Enable",
   disable: "Disable",

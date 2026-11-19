@@ -20,7 +20,7 @@ Projects let you keep reusable system instructions and local text or code refere
 
 The Code workspace opens any local directory, shows an interactive file tree alongside live `git status` and colorized `git diff`, and spawns the local `xall` CLI agent with streaming console output.
 
-A built-in local stdio MCP host reads `~/.config/xall-desktop/mcp.json` using the same `mcpServers` JSON format as `claude_desktop_config.json`. Connected servers advertise their tools to the model automatically and execute multi-turn tool calls directly inside chat. Settings also includes an Appearance switcher with Warm Charcoal (default), Linear Graphite, Warm Paper (light), and System themes tuned for long reading sessions.
+A built-in local stdio MCP host reads `~/.config/xall-desktop/mcp.json` using the standard `mcpServers` JSON format. Connected servers and local skills (`~/.agents/skills`) advertise their capabilities to the model automatically and execute multi-turn tool calls directly inside chat and code workspaces. Settings also includes an Appearance switcher with Warm Charcoal (default), Linear Graphite, Warm Paper (light), and System themes tuned for long reading sessions.
 
 Running `xall-desktop --quick` opens a compact floating prompt bar that promotes your query straight into a new streaming conversation in the main window. On Niri, bind it in `~/.config/niri/config.kdl`:
 

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArtifactPane } from "./components/ArtifactPane";
 import { ChatView } from "./components/ChatView";
 import { CodeWorkspace } from "./components/CodeWorkspace";
-import { Composer } from "./components/Composer";
+import { Composer, EFFORT_KEYS } from "./components/Composer";
 import { ProjectsView } from "./components/ProjectsView";
 import { QuickEntry } from "./components/QuickEntry";
 import { SettingsDialog } from "./components/SettingsDialog";
@@ -12,6 +12,11 @@ import { XaLLMark } from "./components/XaLLMark";
 import { extractThreadArtifacts } from "./lib/artifacts";
 import { createBrowserDemoBridge } from "./lib/demoBridge";
 import { getStrings } from "./lib/i18n";
+import {
+  buildSlashHelpMarkdown,
+  buildWorkflowPrompt,
+  type ParsedSlashCommand,
+} from "./lib/slashCommands";
 import type {
   ApiHealth,
   AppLanguage,
@@ -25,6 +30,7 @@ import type {
   McpServerStatus,
   NavTab,
   Project,
+  SkillEntry,
   XaLLDesktopBridge,
 } from "./lib/types";
 
@@ -54,8 +60,10 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<"appearance" | "api" | "mcp" | "quick">("appearance");
   const [demoOpenDropdown, setDemoOpenDropdown] = useState<string | null>(null);
+  const [demoSlashOpen, setDemoSlashOpen] = useState(false);
   const [mcpConfigPath, setMcpConfigPath] = useState("~/.config/xall-desktop/mcp.json");
   const [mcpServers, setMcpServers] = useState<McpServerStatus[]>([]);
+  const [skills, setSkills] = useState<SkillEntry[]>([]);
 
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
@@ -88,13 +96,25 @@ export function App() {
       const urlParams = new URLSearchParams(window.location.search);
       const qTheme = urlParams.get("theme") as AppTheme | null;
       const qLang = urlParams.get("lang") as AppLanguage | null;
+      const resolvedTheme: AppTheme =
+        qTheme === "warm-charcoal" || qTheme === "linear-graphite" || qTheme === "warm-paper" || qTheme === "system"
+          ? qTheme
+          : init.settings.theme || "warm-charcoal";
+      const resolvedLang: AppLanguage = qLang === "ru" || qLang === "en" ? qLang : init.settings.language || "ru";
+      document.documentElement.dataset.theme = resolvedTheme;
+      document.documentElement.lang = resolvedLang;
+      const meta = document.querySelector('meta[name="color-scheme"]');
+      if (meta) {
+        meta.setAttribute(
+          "content",
+          resolvedTheme === "warm-paper" ? "light" : resolvedTheme === "system" ? "light dark" : "dark",
+        );
+      }
       if (qTheme || qLang) {
         setSettings((prev) => ({
           ...prev,
-          ...(qTheme === "warm-charcoal" || qTheme === "linear-graphite" || qTheme === "warm-paper" || qTheme === "system"
-            ? { theme: qTheme }
-            : {}),
-          ...(qLang === "ru" || qLang === "en" ? { language: qLang } : {}),
+          theme: resolvedTheme,
+          language: resolvedLang,
         }));
       }
       const qTab = urlParams.get("tab");
@@ -110,11 +130,17 @@ export function App() {
       if (qDrop) {
         setDemoOpenDropdown(qDrop);
       }
+      if (urlParams.get("slashDemo") === "1") {
+        setDemoSlashOpen(true);
+      }
       setReady(true);
 
       if (!init.isQuickMode) {
         void refreshHealth();
         void refreshMcp();
+        void bridge.listSkills(init.settings.workspaceDir || undefined).then((list) => {
+          if (mounted) setSkills(list);
+        });
       }
     })();
 
@@ -416,6 +442,122 @@ export function App() {
     });
   };
 
+  const handleChatSlashCommand = async (cmd: ParsedSlashCommand): Promise<boolean> => {
+    const { command, args } = cmd;
+    const lang = settings.language || "ru";
+
+    if (command === "new" || command === "clear") {
+      await handleNewChat(activeThread?.projectId ?? null);
+      return true;
+    }
+    if (command === "code") {
+      setActiveTab("code");
+      return true;
+    }
+    if (command === "projects") {
+      setActiveTab("projects");
+      return true;
+    }
+    if (command === "settings") {
+      setSettingsInitialTab("appearance");
+      setSettingsOpen(true);
+      return true;
+    }
+    if (command === "mcp") {
+      setSettingsInitialTab("mcp");
+      setSettingsOpen(true);
+      return true;
+    }
+    if (command === "megathink") {
+      if (activeThread) {
+        await handleUpdateActiveThread({ megaThink: !activeThread.megaThink });
+      }
+      return true;
+    }
+    if (command === "model") {
+      if (activeThread) {
+        const low = args.toLowerCase();
+        const nextModel =
+          low.includes("ion") || low.includes("35")
+            ? "xallbi-ion"
+            : low.includes("auto")
+              ? "xall-auto"
+              : low.includes("lem") || low.includes("9")
+                ? "xallmi-lem"
+                : activeThread.model === "xallmi-lem"
+                  ? "xallbi-ion"
+                  : "xallmi-lem";
+        await handleUpdateActiveThread({ model: nextModel });
+      }
+      return true;
+    }
+    if (command === "effort") {
+      const normalized = args.toLowerCase() as EffortLevel;
+      if (activeThread && EFFORT_KEYS.includes(normalized)) {
+        await handleUpdateActiveThread({ effort: normalized });
+      }
+      return true;
+    }
+    if (command === "help") {
+      if (activeThread) {
+        const helpMsg = {
+          id: `sys_help_${Date.now()}`,
+          role: "assistant" as const,
+          content: buildSlashHelpMarkdown("chat", lang),
+          createdAt: Date.now(),
+        };
+        setThreads((prev) =>
+          prev.map((thr) =>
+            thr.id === activeThread.id ? { ...thr, messages: [...thr.messages, helpMsg] } : thr,
+          ),
+        );
+      }
+      return true;
+    }
+    if (command === "subagent") {
+      if (!args) {
+        setActiveTab("code");
+        return true;
+      }
+      const prompt =
+        lang === "ru"
+          ? `Используй встроенный инструмент \`xall__spawn_subagent\` (с \`worktree: true\`, если требуются правки файлов), делегируй следующую задачу и затем кратко синтезируй результат:\n\n${args}`
+          : `Use the built-in \`xall__spawn_subagent\` tool (with \`worktree: true\` if editing files) to delegate the following task and concisely synthesize its result:\n\n${args}`;
+      await handleSend(prompt, []);
+      return true;
+    }
+    if (command === "skill") {
+      const m = args.match(/^([^\s]+)(?:\s+([\s\S]*))?$/);
+      if (!m) {
+        setActiveTab("code");
+        return true;
+      }
+      const skillId = m[1];
+      const taskBody = (m[2] || "").trim();
+      const loaded = await bridge.readSkill(skillId, settings.workspaceDir || undefined);
+      const prompt = loaded
+        ? `[Skill: ${loaded.skill.name} (${loaded.skill.id})]\n${loaded.content.slice(0, 12_000)}\n\n${
+            taskBody ||
+            (lang === "ru"
+              ? "Следуй инструкциям этого скилла для следующей задачи."
+              : "Follow this skill's instructions for our next task.")
+          }`
+        : lang === "ru"
+          ? `Загрузи скилл \`${skillId}\` через инструмент \`xall__read_skill\` и выполни задачу:\n\n${taskBody}`
+          : `Load skill \`${skillId}\` via \`xall__read_skill\` and perform the task:\n\n${taskBody}`;
+      await handleSend(prompt, []);
+      return true;
+    }
+
+    const workflow = buildWorkflowPrompt(command, args, lang);
+    if (workflow) {
+      await handleSend(workflow, []);
+      return true;
+    }
+
+    return false;
+  };
+
   if (!ready) {
     return null;
   }
@@ -521,6 +663,8 @@ export function App() {
                 />
                 <Composer
                   t={t}
+                  language={settings.language || "ru"}
+                  skills={skills}
                   model={activeThread.model}
                   effort={activeThread.effort}
                   megaThink={activeThread.megaThink}
@@ -528,10 +672,12 @@ export function App() {
                   projects={projects}
                   isStreaming={Boolean(activeStreamId)}
                   demoOpenDropdown={demoOpenDropdown}
+                  demoSlashOpen={demoSlashOpen}
                   onModelChange={(model) => void handleUpdateActiveThread({ model })}
                   onEffortChange={(effort) => void handleUpdateActiveThread({ effort })}
                   onMegaThinkChange={(megaThink) => void handleUpdateActiveThread({ megaThink })}
                   onProjectChange={(projectId) => void handleUpdateActiveThread({ projectId })}
+                  onSlashCommand={handleChatSlashCommand}
                   onSend={(c, a) => void handleSend(c, a)}
                   onStop={() => {
                     if (activeStreamId) void bridge.stopStream(activeStreamId);
@@ -592,17 +738,26 @@ export function App() {
           {activeTab === "code" ? (
             <CodeWorkspace
               t={t}
+              language={settings.language || "ru"}
               bridge={bridge}
               initialDir={settings.workspaceDir}
               recentDirs={settings.recentWorkspaces || []}
               mcpServers={mcpServers}
               defaultModel={settings.defaultModel}
+              demoSlashOpen={demoSlashOpen}
+              onOpenSettings={() => {
+                setSettingsInitialTab("appearance");
+                setSettingsOpen(true);
+              }}
               onOpenMcpSettings={() => {
                 setSettingsInitialTab("mcp");
                 setSettingsOpen(true);
               }}
               onWorkspaceDirChanged={(dir) => {
-                void bridge.saveSettings({ workspaceDir: dir }).then(setSettings);
+                void bridge.saveSettings({ workspaceDir: dir }).then((next) => {
+                  setSettings(next);
+                  void bridge.listSkills(dir).then(setSkills);
+                });
               }}
             />
           ) : null}

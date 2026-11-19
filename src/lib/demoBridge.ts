@@ -10,6 +10,7 @@ import type {
   Project,
   ShellTaskEvent,
   SideQuestionRecord,
+  SkillEntry,
   StreamEvent,
   WorkspaceArtifactEntry,
   XaLLDesktopBridge,
@@ -568,6 +569,47 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     async deleteSideQuestion(id) {
       sideQuestions = sideQuestions.filter((q) => q.id !== id);
       return true;
+    },
+    async listSkills(): Promise<SkillEntry[]> {
+      return [
+        {
+          id: "clean-code-engineer",
+          name: "clean-code-engineer",
+          description: "Стандарты чистого и надёжного production-кода с самопроверкой и защитой от ошибок.",
+          source: "global",
+          filePath: "~/.agents/skills/clean-code-engineer/SKILL.md",
+        },
+        {
+          id: "diagnosing-bugs",
+          name: "diagnosing-bugs",
+          description: "Систематическая диагностика сложных багов и регрессий производительности.",
+          source: "global",
+          filePath: "~/.agents/skills/diagnosing-bugs/SKILL.md",
+        },
+        {
+          id: "dispatching-parallel-agents",
+          name: "dispatching-parallel-agents",
+          description: "Распределение независимых подзадач по параллельным субагентам без конфликтов.",
+          source: "global",
+          filePath: "~/.agents/skills/dispatching-parallel-agents/SKILL.md",
+        },
+        {
+          id: "ui-ux-pro-max",
+          name: "ui-ux-pro-max",
+          description: "Дизайн-системы, типографика, палитры, доступность и микро-анимации интерфейсов.",
+          source: "global",
+          filePath: "~/.agents/skills/ui-ux-pro-max/SKILL.md",
+        },
+      ];
+    },
+    async readSkill(skillId: string) {
+      const list = await this.listSkills();
+      const found = list.find((s) => s.id === skillId);
+      if (!found) return null;
+      return {
+        skill: found,
+        content: `# ${found.name}\n\n${found.description}\n\n## Правила работы\n- Проверяй первопричины напрямую в коде.\n- Запускай сборку и тесты перед завершением задачи.`,
+      };
     },
     async windowControl() {},
   };

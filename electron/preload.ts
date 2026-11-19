@@ -83,6 +83,8 @@ const bridge: XaLLDesktopBridge = {
   listSideQuestions: (dir) => ipcRenderer.invoke("code:side-list", dir),
   askSideQuestion: (params) => ipcRenderer.invoke("code:side-ask", params),
   deleteSideQuestion: (id) => ipcRenderer.invoke("code:side-delete", id),
+  listSkills: (workspaceDir?: string) => ipcRenderer.invoke("skills:list", workspaceDir),
+  readSkill: (skillId: string, workspaceDir?: string) => ipcRenderer.invoke("skills:read", skillId, workspaceDir),
 
   windowControl: (action) => ipcRenderer.invoke("window:control", action),
 };

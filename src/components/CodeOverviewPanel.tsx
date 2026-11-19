@@ -37,6 +37,7 @@ import type {
   CodeGitState,
   McpServerStatus,
   SideQuestionRecord,
+  SkillEntry,
   WorkspaceArtifactEntry,
 } from "../lib/types";
 
@@ -79,6 +80,7 @@ interface CodeOverviewPanelProps {
   tree: CodeFileNode[];
   attachedSet: Set<string>;
   mcpServers: McpServerStatus[];
+  skills: SkillEntry[];
   subagents: SubagentRunSummary[];
   sideQuestions: SideQuestionRecord[];
   shellTasks: ShellTaskRecord[];
@@ -86,6 +88,8 @@ interface CodeOverviewPanelProps {
   onRefreshWorkspace: () => void;
   onCollapseInspector: () => void;
   onOpenMcpSettings: () => void;
+  onReadSkill: (skillId: string) => Promise<{ content: string; skill: SkillEntry } | null>;
+  onInsertSkillCommand: (skillId: string) => void;
   onToggleAttachFile: (relPath: string) => void;
   onReadFile: (fullPath: string) => Promise<{ content: string; truncated: boolean }>;
   onDiscardFile: (relPath: string) => Promise<void>;
@@ -221,6 +225,7 @@ export function CodeOverviewPanel({
   tree,
   attachedSet,
   mcpServers,
+  skills,
   subagents,
   sideQuestions,
   shellTasks,
@@ -228,6 +233,8 @@ export function CodeOverviewPanel({
   onRefreshWorkspace,
   onCollapseInspector,
   onOpenMcpSettings,
+  onReadSkill,
+  onInsertSkillCommand,
   onToggleAttachFile,
   onReadFile,
   onDiscardFile,
@@ -272,10 +279,37 @@ export function CodeOverviewPanel({
   const [noteTitle, setNoteTitle] = useState("");
   const [noteBody, setNoteBody] = useState("");
 
+  // Skills inside Extensions
+  const [skillFilter, setSkillFilter] = useState("");
+  const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null);
+  const [skillMarkdown, setSkillMarkdown] = useState<string>("");
+
   const modifiedSet = useMemo(() => new Set((gitState?.files || []).map((f) => f.path)), [gitState]);
   const filteredTree = useMemo(() => filterTree(tree, fileFilter), [tree, fileFilter]);
+  const filteredSkills = useMemo(() => {
+    const q = skillFilter.trim().toLowerCase();
+    if (!q) return skills;
+    return skills.filter(
+      (s) =>
+        s.id.toLowerCase().includes(q) ||
+        s.name.toLowerCase().includes(q) ||
+        s.description.toLowerCase().includes(q),
+    );
+  }, [skills, skillFilter]);
   const changedCount = gitState?.files.length || 0;
   const connectedMcpCount = mcpServers.filter((s) => s.connected).length;
+  const extensionsTotalCount = skills.length + connectedMcpCount;
+
+  useEffect(() => {
+    if (view !== "extensions" || !selectedSkillId) return;
+    let cancelled = false;
+    void onReadSkill(selectedSkillId).then((res) => {
+      if (!cancelled) setSkillMarkdown(res?.content || "");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, selectedSkillId, onReadSkill]);
 
   const activeFileDiffObj: CodeFileDiff | null =
     selectedDiffFile === "__all__"
@@ -400,7 +434,7 @@ export function CodeOverviewPanel({
   };
 
   // =====================================================================
-  // ROOT OVERVIEW HUB (mirrors Antigravity right Overview panel)
+  // ROOT OVERVIEW HUB
   // =====================================================================
   if (view === "overview") {
     return (
@@ -470,7 +504,7 @@ export function CodeOverviewPanel({
                 <span>{t.ovExtensions}</span>
               </span>
               <span className="ov-nav-right">
-                {connectedMcpCount > 0 ? <span className="ov-count">{connectedMcpCount}</span> : null}
+                {extensionsTotalCount > 0 ? <span className="ov-count">{extensionsTotalCount}</span> : null}
                 <ChevronRight size={14} className="ov-icon" />
               </span>
             </button>
@@ -1030,12 +1064,73 @@ export function CodeOverviewPanel({
         </div>
       ) : null}
 
-      {/* DRILL-DOWN: EXTENSIONS (MCP) */}
+      {/* DRILL-DOWN: EXTENSIONS (SKILLS + MCP) */}
       {view === "extensions" ? (
         <div key="extensions" className="ov-detail-scroll scroller tab-stage">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-              {mcpServers.length} {t.mcpUnit}
+          {/* Skills section */}
+          <div className="ov-ext-head">
+            <span className="ov-ext-label">
+              {t.ovSkills} <span className="ov-count">{skills.length}</span>
+            </span>
+          </div>
+
+          {skills.length > 0 ? (
+            <div className="code-file-search" style={{ padding: 0, borderBottom: 0 }}>
+              <Search size={13} style={{ left: 10 }} />
+              <input
+                type="text"
+                value={skillFilter}
+                onChange={(e) => setSkillFilter(e.target.value)}
+                placeholder={t.ovSkillsSearch}
+                aria-label={t.ovSkillsSearch}
+              />
+            </div>
+          ) : null}
+
+          {filteredSkills.length === 0 ? (
+            <div className="code-inspector-empty" style={{ padding: "8px 4px" }}>
+              {t.ovNoSkills}
+            </div>
+          ) : (
+            <div className="ov-skill-list">
+              {filteredSkills.map((sk) => {
+                const isSelected = selectedSkillId === sk.id;
+                return (
+                  <div key={sk.id} className={`ov-skill-card ${isSelected ? "active" : ""}`}>
+                    <div className="ov-skill-top">
+                      <button
+                        type="button"
+                        className="ov-skill-title-btn"
+                        onClick={() => setSelectedSkillId((cur) => (cur === sk.id ? null : sk.id))}
+                      >
+                        <span className="ov-skill-name">{sk.id}</span>
+                        <span className="chip">{sk.source}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost ov-skill-insert"
+                        onClick={() => onInsertSkillCommand(sk.id)}
+                        title={t.ovUseSkill}
+                      >
+                        /skill
+                      </button>
+                    </div>
+                    {sk.description ? <div className="ov-skill-desc">{sk.description}</div> : null}
+                    {isSelected && skillMarkdown ? (
+                      <div className="ov-skill-preview scroller accordion-enter">
+                        <SafeMarkdownBlock markdown={skillMarkdown} />
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* MCP Servers section */}
+          <div className="ov-ext-head" style={{ marginTop: 8, paddingTop: 12, borderTop: "1px solid var(--border-subtle)" }}>
+            <span className="ov-ext-label">
+              {t.ovMcpSection} <span className="ov-count">{mcpServers.length}</span>
             </span>
             <button type="button" className="btn-secondary" onClick={onOpenMcpSettings}>
               <Plug size={13} />
@@ -1043,7 +1138,9 @@ export function CodeOverviewPanel({
             </button>
           </div>
           {mcpServers.length === 0 ? (
-            <div className="code-inspector-empty">{t.ovNoMcpConnected}</div>
+            <div className="code-inspector-empty" style={{ padding: "8px 4px" }}>
+              {t.ovNoMcpConnected}
+            </div>
           ) : (
             mcpServers.map((srv) => (
               <div key={srv.name} className="mcp-row">
