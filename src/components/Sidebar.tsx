@@ -1,10 +1,10 @@
 import {
   FolderKanban,
   MessageSquare,
+  Plus,
   RefreshCw,
   Search,
   Settings,
-  SquarePen,
   Terminal,
   Trash2,
 } from "lucide-react";
@@ -79,11 +79,19 @@ export function Sidebar({
 
   return (
     <aside className="sidebar" aria-label={t.workspaceNav}>
-      <button type="button" className="new-chat-btn" onClick={onNewChat}>
-        <span className="new-chat-icon">
-          <SquarePen size={14} strokeWidth={2} />
+      <button
+        type="button"
+        className="new-chat-btn"
+        onClick={onNewChat}
+        title={`${t.newChat} (Ctrl+N)`}
+      >
+        <span className="new-chat-btn-left">
+          <span className="new-chat-icon">
+            <Plus size={15} strokeWidth={2.4} />
+          </span>
+          <span>{t.newChat}</span>
         </span>
-        <span>{t.newChat}</span>
+        <kbd className="kbd-hint">Ctrl+N</kbd>
       </button>
 
       <div className="nav-tabs" role="tablist" aria-label={t.workspaceNav}>
@@ -130,7 +138,18 @@ export function Sidebar({
         />
       </div>
 
-      <div className="sidebar-section-label">{t.recentChats}</div>
+      <div className="sidebar-section-row">
+        <span className="sidebar-section-label">{t.recentChats}</span>
+        <button
+          type="button"
+          className="btn-ghost sidebar-mini-add"
+          onClick={onNewChat}
+          title={`${t.newChat} (Ctrl+N)`}
+          aria-label={t.newChat}
+        >
+          <Plus size={13} />
+        </button>
+      </div>
 
       <div className="thread-list scroller">
         {visibleThreads.length === 0 ? (

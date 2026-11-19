@@ -322,24 +322,48 @@ export function App() {
     return threadArtifacts.filter((a) => a.identifier === activeArtifact.identifier);
   }, [activeArtifact, threadArtifacts]);
 
-  const handleNewChat = async (projectId: string | null = null) => {
-    const created = await bridge.createThread({ projectId });
-    setThreads((prev) => [created, ...prev]);
-    setActiveThreadId(created.id);
-    setSelectedArtifactId(null);
-    setArtifactDismissed(false);
-    setActiveTab("chat");
-  };
+  const handleNewChat = useCallback(
+    async (projectId: string | null = null) => {
+      const created = await bridge.createThread({ projectId });
+      setThreads((prev) => [created, ...prev]);
+      setActiveThreadId(created.id);
+      setSelectedArtifactId(null);
+      setArtifactDismissed(false);
+      setActiveTab("chat");
+    },
+    [bridge],
+  );
+
+  // Global Ctrl+N / Cmd+N shortcut to open a new chat cleanly
+  useEffect(() => {
+    if (isQuickMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        void handleNewChat(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isQuickMode, handleNewChat]);
 
   const handleDeleteThread = async (threadId: string) => {
     await bridge.deleteThread(threadId);
-    setThreads((prev) => {
-      const next = prev.filter((t) => t.id !== threadId);
-      if (activeThreadId === threadId) {
-        setActiveThreadId(next[0]?.id ?? null);
-      }
-      return next;
-    });
+    const remaining = threads.filter((item) => item.id !== threadId);
+    if (remaining.length === 0) {
+      const fresh = await bridge.createThread({ projectId: null });
+      setThreads([fresh]);
+      setActiveThreadId(fresh.id);
+      setSelectedArtifactId(null);
+      setArtifactDismissed(false);
+      return;
+    }
+    setThreads(remaining);
+    if (activeThreadId === threadId) {
+      setActiveThreadId(remaining[0].id);
+      setSelectedArtifactId(null);
+      setArtifactDismissed(false);
+    }
   };
 
   const handleUpdateActiveThread = async (
@@ -460,6 +484,7 @@ export function App() {
                   project={activeProject}
                   isStreaming={Boolean(activeStreamId)}
                   activeArtifactId={activeArtifact?.id ?? null}
+                  onNewChat={() => void handleNewChat(activeThread.projectId)}
                   onSelectArtifact={(art) => {
                     setSelectedArtifactId(art.id);
                     setArtifactDismissed(false);

@@ -330,14 +330,15 @@ button {
 .new-chat-btn {
   display: flex;
   align-items: center;
-  gap: 9px;
+  justify-content: space-between;
+  gap: 8px;
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid transparent;
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  background: transparent;
+  background: var(--bg-surface);
   color: var(--text-primary);
-  font-weight: 500;
+  font-weight: 540;
   font-size: 13.5px;
   text-align: left;
   transition: background 140ms ease, border-color 140ms ease;
@@ -345,18 +346,71 @@ button {
 
 .new-chat-btn:hover {
   background: var(--bg-elevated);
+  border-color: var(--accent-border);
+}
+
+.new-chat-btn-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
 }
 
 .new-chat-icon {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 7px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.kbd-hint {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  padding: 1px 5px;
+  flex-shrink: 0;
+}
+
+.sidebar-section-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 4px 2px 8px;
+}
+
+.sidebar-section-row .sidebar-section-label {
+  padding: 0;
+}
+
+.sidebar-mini-add {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--text-muted);
+}
+
+.topbar-new-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.topbar-new-btn:hover {
+  background: var(--bg-elevated);
+  border-color: var(--accent-border);
+  color: var(--accent);
 }
 
 .btn-primary {

@@ -8,6 +8,7 @@ import {
   FileCode2,
   FolderKanban,
   Layers,
+  Plus,
   Sparkles,
   Wrench,
 } from "lucide-react";
@@ -119,6 +120,7 @@ interface ChatViewProps {
   project?: Project;
   isStreaming: boolean;
   activeArtifactId: string | null;
+  onNewChat: () => void;
   onSelectArtifact: (art: ArtifactItem) => void;
   onQuickStarter: (prompt: string) => void;
 }
@@ -129,6 +131,7 @@ export function ChatView({
   project,
   isStreaming,
   activeArtifactId,
+  onNewChat,
   onSelectArtifact,
   onQuickStarter,
 }: ChatViewProps) {
@@ -169,6 +172,15 @@ export function ChatView({
           <span>{thread.model}</span>
           <span>·</span>
           <span>{t.effortLabels[thread.effort] || thread.effort}</span>
+          <button
+            type="button"
+            className="btn-ghost topbar-new-btn"
+            onClick={onNewChat}
+            title={`${t.newChat} (Ctrl+N)`}
+            aria-label={t.newChat}
+          >
+            <Plus size={14} />
+          </button>
         </div>
       </div>
 
