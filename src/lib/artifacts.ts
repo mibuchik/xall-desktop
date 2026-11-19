@@ -1,4 +1,4 @@
-import type { ArtifactItem, ChatMessage } from "./types";
+import type { AppTheme, ArtifactItem, ChatMessage } from "./types";
 
 const XALL_ARTIFACT_RE =
   /<xall-artifact\s+([^>]+)>([\s\S]*?)(?:<\/xall-artifact>|$)/gi;
@@ -252,35 +252,49 @@ function renderOfflineMermaidSvg(source: string): string {
   </svg>`;
 }
 
-export function buildSandboxDocument(artifact: ArtifactItem): string {
-  // Explicit CSP + explicit dark color-scheme inside isolated sandboxed blob iframe (no allow-same-origin!)
+export function buildSandboxDocument(artifact: ArtifactItem, theme: AppTheme = "warm-charcoal"): string {
+  // Explicit CSP + explicit color-scheme inside isolated sandboxed blob iframe (no allow-same-origin!)
   const sandboxCsp =
     "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:;";
 
-  const baseDarkHead = `
+  const isLight =
+    theme === "warm-paper" ||
+    (theme === "system" &&
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-color-scheme: light)").matches);
+
+  const scheme = isLight ? "light" : "dark";
+  const bg = isLight ? "#f5f3ee" : theme === "linear-graphite" ? "#121315" : "#1f1e1c";
+  const surf = isLight ? "#ffffff" : theme === "linear-graphite" ? "#18191c" : "#272623";
+  const fg = isLight ? "#1f1e1b" : "#ecebe4";
+  const muted = isLight ? "#5c5950" : "#aba89f";
+  const border = isLight ? "rgba(31, 30, 27, 0.11)" : "rgba(255, 250, 238, 0.09)";
+
+  const baseHead = `
     <meta charset="UTF-8" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="${scheme}" />
     <meta http-equiv="Content-Security-Policy" content="${sandboxCsp}" />
     <style>
-      :root { color-scheme: dark; }
+      :root { color-scheme: ${scheme}; }
       * { box-sizing: border-box; }
       html, body {
         margin: 0;
         padding: 0;
-        background: #090d16;
-        color: #f8fafc;
-        font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        line-height: 1.55;
+        background: ${bg};
+        color: ${fg};
+        font-family: "Inter", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        line-height: 1.6;
       }
       .stage { min-height: 100vh; padding: 24px; display: flex; align-items: center; justify-content: center; }
       .doc { max-width: 720px; margin: 0 auto; padding: 28px; }
       pre.mmd-fallback {
-        background: #0e1422;
-        border: 1px solid #1b2436;
+        background: ${surf};
+        border: 1px solid ${border};
         border-radius: 10px;
         padding: 16px;
-        color: #cbd5e1;
-        font-family: "JetBrains Mono", monospace;
+        color: ${muted};
+        font-family: "JetBrainsMono Nerd Font", "Geist Mono", monospace;
         font-size: 13px;
         overflow: auto;
       }
@@ -290,27 +304,26 @@ export function buildSandboxDocument(artifact: ArtifactItem): string {
   if (artifact.kind === "html") {
     const hasDocTag = /<!doctype|<html/i.test(artifact.content);
     if (hasDocTag) {
-      // Inject explicit dark color-scheme + strict CSP into <head>
       if (/<head[^>]*>/i.test(artifact.content)) {
         return artifact.content.replace(
           /<head[^>]*>/i,
           (m) =>
-            `${m}<meta name="color-scheme" content="dark" /><meta http-equiv="Content-Security-Policy" content="${sandboxCsp}" />`,
+            `${m}<meta name="color-scheme" content="${scheme}" /><meta http-equiv="Content-Security-Policy" content="${sandboxCsp}" />`,
         );
       }
-      return `<!doctype html><html lang="en"><head>${baseDarkHead}</head><body>${artifact.content}</body></html>`;
+      return `<!doctype html><html lang="en"><head>${baseHead}</head><body>${artifact.content}</body></html>`;
     }
-    return `<!doctype html><html lang="en"><head>${baseDarkHead}</head><body>${artifact.content}</body></html>`;
+    return `<!doctype html><html lang="en"><head>${baseHead}</head><body>${artifact.content}</body></html>`;
   }
 
   if (artifact.kind === "svg") {
-    return `<!doctype html><html lang="en"><head>${baseDarkHead}</head><body><div class="stage">${artifact.content}</div></body></html>`;
+    return `<!doctype html><html lang="en"><head>${baseHead}</head><body><div class="stage">${artifact.content}</div></body></html>`;
   }
 
   if (artifact.kind === "mermaid") {
-    return `<!doctype html><html lang="en"><head>${baseDarkHead}</head><body><div class="stage">${renderOfflineMermaidSvg(artifact.content)}</div></body></html>`;
+    return `<!doctype html><html lang="en"><head>${baseHead}</head><body><div class="stage">${renderOfflineMermaidSvg(artifact.content)}</div></body></html>`;
   }
 
   // Markdown preview
-  return `<!doctype html><html lang="en"><head>${baseDarkHead}</head><body><article class="doc"><pre style="white-space:pre-wrap;font-family:inherit;font-size:14px;color:#e2e8f0;margin:0">${escapeHtml(artifact.content)}</pre></article></body></html>`;
+  return `<!doctype html><html lang="en"><head>${baseHead}</head><body><article class="doc"><pre style="white-space:pre-wrap;font-family:inherit;font-size:14.5px;color:${fg};margin:0">${escapeHtml(artifact.content)}</pre></article></body></html>`;
 }

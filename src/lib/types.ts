@@ -9,6 +9,8 @@ export type EffortLevel =
 
 export type NavTab = "chat" | "projects" | "code";
 
+export type AppTheme = "warm-charcoal" | "linear-graphite" | "warm-paper" | "system";
+
 export interface Attachment {
   id: string;
   name: string;
@@ -115,6 +117,7 @@ export interface AppSettings {
   defaultEffort: EffortLevel;
   megaThink: boolean;
   workspaceDir: string;
+  theme: AppTheme;
 }
 
 export interface ApiHealth {

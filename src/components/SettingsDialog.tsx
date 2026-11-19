@@ -1,10 +1,48 @@
-import { Plug, Plus, RefreshCw, Server, Terminal, Trash2, X } from "lucide-react";
+import { Palette, Plug, Plus, RefreshCw, Server, Terminal, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { AppSettings, EffortLevel, McpServerConfig, McpServerStatus } from "../lib/types";
+import type { AppSettings, AppTheme, EffortLevel, McpServerConfig, McpServerStatus } from "../lib/types";
 import { EFFORT_OPTIONS, MODEL_OPTIONS } from "./Composer";
+
+const THEME_PRESETS: Array<{
+  id: AppTheme;
+  name: string;
+  desc: string;
+  bg: string;
+  dot: string;
+}> = [
+  {
+    id: "warm-charcoal",
+    name: "Warm Charcoal",
+    desc: "Claude-inspired warm dark charcoal & muted mineral teal",
+    bg: "#1f1e1c",
+    dot: "#6db5be",
+  },
+  {
+    id: "linear-graphite",
+    name: "Linear Graphite",
+    desc: "Pure neutral graphite with whisper-thin hairlines",
+    bg: "#121315",
+    dot: "#6db5be",
+  },
+  {
+    id: "warm-paper",
+    name: "Warm Paper (Light)",
+    desc: "Soft alabaster daylight canvas & warm ink",
+    bg: "#f5f3ee",
+    dot: "#2c7a84",
+  },
+  {
+    id: "system",
+    name: "System",
+    desc: "Automatically follows OS light or dark preference",
+    bg: "linear-gradient(135deg, #1f1e1c 50%, #f5f3ee 50%)",
+    dot: "#6db5be",
+  },
+];
 
 interface SettingsDialogProps {
   open: boolean;
+  initialTab?: "appearance" | "api" | "mcp" | "quick";
   settings: AppSettings;
   mcpConfigPath: string;
   mcpServers: McpServerStatus[];
@@ -17,6 +55,7 @@ interface SettingsDialogProps {
 
 export function SettingsDialog({
   open,
+  initialTab = "appearance",
   settings,
   mcpConfigPath,
   mcpServers,
@@ -27,7 +66,11 @@ export function SettingsDialog({
   onReloadMcp,
 }: SettingsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const [tab, setTab] = useState<"api" | "mcp" | "quick">("api");
+  const [tab, setTab] = useState<"appearance" | "api" | "mcp" | "quick">(initialTab);
+
+  useEffect(() => {
+    if (open) setTab(initialTab);
+  }, [open, initialTab]);
 
   const [apiUrl, setApiUrl] = useState(settings.apiUrl);
   const [keyPath, setKeyPath] = useState(settings.keyPath);
@@ -160,6 +203,16 @@ export function SettingsDialog({
         <button
           type="button"
           role="tab"
+          aria-selected={tab === "appearance"}
+          className={`btn-ghost ${tab === "appearance" ? "toggle-pill active" : ""}`}
+          onClick={() => setTab("appearance")}
+        >
+          <Palette size={13} />
+          Appearance
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={tab === "api"}
           className={`btn-ghost ${tab === "api" ? "toggle-pill active" : ""}`}
           onClick={() => setTab("api")}
@@ -190,6 +243,34 @@ export function SettingsDialog({
       </div>
 
       <div className="dialog-body scroller">
+        {tab === "appearance" ? (
+          <>
+            <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: 13 }}>
+              Choose a surface palette tuned for long reading sessions without glare or halation.
+            </p>
+            <div className="theme-grid">
+              {THEME_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`theme-card ${settings.theme === preset.id ? "active" : ""}`}
+                  onClick={() => void onSaveSettings({ theme: preset.id })}
+                >
+                  <span className="theme-swatch" style={{ background: preset.bg }}>
+                    <span className="theme-swatch-dot" style={{ background: preset.dot }} />
+                  </span>
+                  <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                    <strong style={{ fontSize: 13.5, fontWeight: 560 }}>{preset.name}</strong>
+                    <span style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.35 }}>
+                      {preset.desc}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </>
+        ) : null}
+
         {tab === "api" ? (
           <>
             <div className="field-group">
@@ -318,7 +399,7 @@ export function SettingsDialog({
                   {srv.tools.length > 0 ? (
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
                       {srv.tools.map((t) => (
-                        <span key={t.fullName} className="chip cyan" title={t.description}>
+                        <span key={t.fullName} className="chip accent" title={t.description}>
                           {t.name}
                         </span>
                       ))}

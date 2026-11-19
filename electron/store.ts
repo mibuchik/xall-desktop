@@ -37,6 +37,7 @@ export function defaultSettings(): AppSettings {
     defaultEffort: "high",
     megaThink: false,
     workspaceDir: os.homedir(),
+    theme: "warm-charcoal",
   };
 }
 

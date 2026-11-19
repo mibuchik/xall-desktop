@@ -16,19 +16,52 @@ const DEMO_HTML_ARTIFACT = `<!doctype html>
 <html lang="en">
 <head>
 <style>
-  body { font-family: "IBM Plex Sans", system-ui, sans-serif; background: #090d16; color: #f8fafc; margin: 0; padding: 28px; }
-  .card { background: #0e1422; border: 1px solid #1b2436; border-radius: 14px; padding: 24px; max-width: 540px; margin: 0 auto; }
-  .eyebrow { color: #68d0dd; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; font-weight: 600; }
-  h1 { margin: 8px 0 4px; font-size: 20px; font-weight: 600; }
-  p { margin: 0 0 20px; color: #94a3b8; font-size: 13px; }
-  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 18px; }
-  .metric { background: #111827; border: 1px solid #1e293b; border-radius: 10px; padding: 14px; }
-  .label { font-size: 11px; color: #94a3b8; }
-  .val { font-size: 22px; font-weight: 600; color: #f8fafc; margin-top: 4px; font-variant-numeric: tabular-nums; }
-  .val.cyan { color: #68d0dd; }
-  .bar-wrap { height: 8px; background: #162033; border-radius: 99px; overflow: hidden; margin-top: 10px; }
-  .bar { height: 100%; width: 78%; background: linear-gradient(90deg, #56b6c2, #68d0dd); transition: width .25s ease; }
-  button { background: #68d0dd; color: #090d16; border: 0; border-radius: 8px; padding: 8px 14px; font-weight: 600; font-size: 12px; cursor: pointer; }
+  body {
+    font-family: "Inter", "Geist", system-ui, sans-serif;
+    background: light-dark(#f5f3ee, #1f1e1c);
+    color: light-dark(#1f1e1b, #ecebe4);
+    margin: 0;
+    padding: 28px;
+  }
+  .card {
+    background: light-dark(#ffffff, #272623);
+    border: 1px solid light-dark(rgba(31,30,27,0.10), rgba(255,250,238,0.09));
+    border-radius: 16px;
+    padding: 24px;
+    max-width: 540px;
+    margin: 0 auto;
+  }
+  .eyebrow {
+    color: light-dark(#2c7a84, #6db5be);
+    font-size: 11px;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    font-weight: 600;
+  }
+  h1 { margin: 8px 0 4px; font-size: 19px; font-weight: 560; letter-spacing: -0.02em; }
+  p { margin: 0 0 20px; color: light-dark(#5c5950, #aba89f); font-size: 13.5px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 18px; }
+  .metric {
+    background: light-dark(#f5f3ee, #1f1e1c);
+    border: 1px solid light-dark(rgba(31,30,27,0.08), rgba(255,250,238,0.06));
+    border-radius: 12px;
+    padding: 13px;
+  }
+  .label { font-size: 11.5px; color: light-dark(#848076, #7c7971); }
+  .val { font-size: 20px; font-weight: 560; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .val.accent { color: light-dark(#2c7a84, #6db5be); }
+  .bar-wrap { height: 6px; background: light-dark(#e8e4dc, #34322e); border-radius: 99px; overflow: hidden; margin-top: 10px; }
+  .bar { height: 100%; width: 78%; background: light-dark(#2c7a84, #6db5be); transition: width .25s ease; }
+  button {
+    background: light-dark(#2c7a84, #6db5be);
+    color: light-dark(#faf9f6, #111819);
+    border: 0;
+    border-radius: 9px;
+    padding: 8px 14px;
+    font-weight: 560;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
 </style>
 </head>
 <body>
@@ -37,13 +70,13 @@ const DEMO_HTML_ARTIFACT = `<!doctype html>
     <h1>Single-GPU Inference Queue</h1>
     <p>Sandboxed interactive HTML artifact running with zero parent DOM access.</p>
     <div class="grid">
-      <div class="metric"><div class="label">Active Model</div><div class="val cyan" style="font-size:15px">LeM v2</div></div>
+      <div class="metric"><div class="label">Active Model</div><div class="val accent" style="font-size:15px">LeM v2</div></div>
       <div class="metric"><div class="label">Throughput</div><div class="val" id="tps">64.2 t/s</div></div>
       <div class="metric"><div class="label">Context</div><div class="val">64K</div></div>
     </div>
     <div class="bar-wrap"><div class="bar" id="bar"></div></div>
     <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:center">
-      <span style="font-size:12px;color:#94a3b8">TurboQuant KV · Q5_K_M</span>
+      <span style="font-size:12px;color:light-dark(#848076,#7c7971)">TurboQuant KV · Q5_K_M</span>
       <button id="pulse">Simulate Burst</button>
     </div>
   </div>
@@ -75,6 +108,7 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     defaultEffort: "high",
     megaThink: false,
     workspaceDir: "~/projects/xall-desktop",
+    theme: "warm-charcoal",
   };
 
   let projects: Project[] = [

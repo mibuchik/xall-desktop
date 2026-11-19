@@ -8,11 +8,13 @@ import { ProjectsView } from "./components/ProjectsView";
 import { QuickEntry } from "./components/QuickEntry";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
+import { XaLLMark } from "./components/XaLLMark";
 import { extractThreadArtifacts } from "./lib/artifacts";
 import { createBrowserDemoBridge } from "./lib/demoBridge";
 import type {
   ApiHealth,
   AppSettings,
+  AppTheme,
   ArtifactItem,
   Attachment,
   ChatThread,
@@ -40,6 +42,7 @@ export function App() {
     defaultEffort: "high",
     megaThink: false,
     workspaceDir: "",
+    theme: "warm-charcoal",
   });
 
   const [health, setHealth] = useState<ApiHealth | null>(null);
@@ -77,6 +80,10 @@ export function App() {
       setActiveThreadId(init.threads[0]?.id ?? null);
 
       const urlParams = new URLSearchParams(window.location.search);
+      const qTheme = urlParams.get("theme") as AppTheme | null;
+      if (qTheme === "warm-charcoal" || qTheme === "linear-graphite" || qTheme === "warm-paper" || qTheme === "system") {
+        setSettings((prev) => ({ ...prev, theme: qTheme }));
+      }
       const qTab = urlParams.get("tab");
       if (qTab === "projects" || qTab === "code" || qTab === "chat") {
         setActiveTab(qTab);
@@ -96,6 +103,16 @@ export function App() {
       mounted = false;
     };
   }, [bridge, refreshHealth, refreshMcp]);
+
+  // Sync selected theme to <html data-theme> and <meta name="color-scheme">
+  useEffect(() => {
+    const theme = settings.theme || "warm-charcoal";
+    document.documentElement.dataset.theme = theme;
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) {
+      meta.setAttribute("content", theme === "warm-paper" ? "light" : theme === "system" ? "light dark" : "dark");
+    }
+  }, [settings.theme]);
 
   // Periodic health poll every 20s while running
   useEffect(() => {
@@ -349,10 +366,9 @@ export function App() {
       <header className="titlebar">
         <div className="titlebar-left">
           <div className="titlebar-brand">
-            <img src="./brand/xall-logo-mark-transparent.svg" alt="XaLL AI" />
+            <XaLLMark size={16} />
             <span>XaLL Desktop</span>
           </div>
-          <span className="titlebar-badge">Local Wayland</span>
         </div>
 
         <div className="titlebar-right">
@@ -444,6 +460,7 @@ export function App() {
                 <ArtifactPane
                   artifact={activeArtifact}
                   versions={artifactVersions}
+                  theme={settings.theme}
                   onSelectVersion={(id) => setSelectedArtifactId(id)}
                   onSaveFile={(name, content) => void bridge.saveArtifactFile(name, content)}
                   onClose={() => setArtifactDismissed(true)}

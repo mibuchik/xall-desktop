@@ -53,7 +53,7 @@ function FileTreeItem({
           onClick={() => setExpanded((v) => !v)}
         >
           {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          {expanded ? <FolderOpen size={14} color="var(--cyan)" /> : <Folder size={14} color="var(--cyan)" />}
+          {expanded ? <FolderOpen size={14} color="var(--accent)" /> : <Folder size={14} color="var(--accent)" />}
           <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
             {node.name}
           </span>
@@ -183,7 +183,7 @@ export function CodeWorkspace({ bridge, initialDir }: CodeWorkspaceProps) {
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           {gitState?.isGitRepo ? (
-            <span className="chip cyan">
+            <span className="chip accent">
               <GitBranch size={12} />
               {gitState.branch} ({gitState.statusLines.length} changed)
             </span>
@@ -256,7 +256,7 @@ export function CodeWorkspace({ bridge, initialDir }: CodeWorkspaceProps) {
                     <div style={{ marginBottom: 14 }}>
                       <div style={{ color: "var(--text-muted)", marginBottom: 6 }}>Changed files:</div>
                       {gitState.statusLines.map((line, i) => (
-                        <div key={`${line}-${i}`} style={{ color: "var(--cyan)" }}>
+                        <div key={`${line}-${i}`} style={{ color: "var(--accent)" }}>
                           {line}
                         </div>
                       ))}
@@ -292,10 +292,10 @@ export function CodeWorkspace({ bridge, initialDir }: CodeWorkspaceProps) {
         <div className="code-col">
           <div className="code-col-head">
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <Terminal size={13} color="var(--cyan)" />
+              <Terminal size={13} color="var(--accent)" />
               XaLL Code Agent
             </span>
-            {activeRunId ? <span className="chip cyan">Running</span> : <span className="chip">Idle</span>}
+            {activeRunId ? <span className="chip accent">Running</span> : <span className="chip">Idle</span>}
           </div>
 
           <pre className="agent-console scroller">{consoleLog}</pre>

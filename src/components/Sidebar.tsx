@@ -1,10 +1,10 @@
 import {
   FolderKanban,
   MessageSquare,
-  Plus,
   RefreshCw,
   Search,
   Settings,
+  SquarePen,
   Terminal,
   Trash2,
 } from "lucide-react";
@@ -73,9 +73,11 @@ export function Sidebar({
 
   return (
     <aside className="sidebar" aria-label="Workspace navigation">
-      <button type="button" className="btn-primary" onClick={onNewChat}>
-        <Plus size={16} strokeWidth={2.2} />
-        New chat
+      <button type="button" className="new-chat-btn" onClick={onNewChat}>
+        <span className="new-chat-icon">
+          <SquarePen size={14} strokeWidth={2} />
+        </span>
+        <span>New chat</span>
       </button>
 
       <div className="nav-tabs" role="tablist" aria-label="Workspace sections">
@@ -154,7 +156,7 @@ export function Sidebar({
                     {projName ? (
                       <>
                         <span>·</span>
-                        <span style={{ color: "var(--cyan)" }}>{projName}</span>
+                        <span style={{ color: "var(--accent)" }}>{projName}</span>
                       </>
                     ) : null}
                   </span>
@@ -196,11 +198,10 @@ export function Sidebar({
 
         <button
           type="button"
-          className="btn-secondary"
-          style={{ width: "100%", justifyContent: "space-between" }}
+          className="sidebar-settings-btn"
           onClick={onOpenSettings}
         >
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
             <Settings size={14} />
             Settings &amp; MCP
           </span>

@@ -88,7 +88,7 @@ function createMainWindow(): BrowserWindow {
     minWidth: 960,
     minHeight: 620,
     title: "XaLL Desktop",
-    backgroundColor: "#090d16",
+    backgroundColor: "#1c1b19",
     frame: false,
     show: false,
     icon: fs.existsSync(iconFile) ? iconFile : undefined,
@@ -140,7 +140,7 @@ function createQuickWindow(): BrowserWindow {
     alwaysOnTop: true,
     skipTaskbar: true,
     show: false,
-    backgroundColor: "#0e1422",
+    backgroundColor: "#242320",
     title: "XaLL Quick Entry",
     icon: fs.existsSync(iconFile) ? iconFile : undefined,
     webPreferences: {

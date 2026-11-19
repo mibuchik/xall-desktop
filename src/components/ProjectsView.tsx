@@ -88,8 +88,8 @@ export function ProjectsView({
                 className={`project-card ${selected?.id === proj.id ? "active" : ""}`}
                 onClick={() => setSelectedId(proj.id)}
               >
-                <span style={{ display: "flex", alignItems: "center", gap: 7, fontWeight: 600 }}>
-                  <FolderKanban size={14} color="var(--cyan)" />
+                <span style={{ display: "flex", alignItems: "center", gap: 7, fontWeight: 560 }}>
+                  <FolderKanban size={14} color="var(--accent)" />
                   {proj.name}
                 </span>
                 <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
@@ -198,7 +198,7 @@ export function ProjectsView({
                   <div className="file-chip-list">
                     {selected.files.map((f) => (
                       <div key={f.id} className="file-chip">
-                        <FileText size={13} color="var(--cyan)" />
+                        <FileText size={13} color="var(--accent)" />
                         <span>{f.name}</span>
                         <span style={{ color: "var(--text-muted)" }}>
                           {(f.size / 1024).toFixed(1)} KB

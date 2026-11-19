@@ -1,11 +1,12 @@
 import { Check, Code2, Copy, Download, Eye, Maximize2, Minimize2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { buildSandboxDocument, extensionForArtifact } from "../lib/artifacts";
-import type { ArtifactItem } from "../lib/types";
+import type { AppTheme, ArtifactItem } from "../lib/types";
 
 interface ArtifactPaneProps {
   artifact: ArtifactItem;
   versions: ArtifactItem[];
+  theme: AppTheme;
   onSelectVersion: (id: string) => void;
   onSaveFile: (defaultName: string, content: string) => void;
   onClose: () => void;
@@ -14,6 +15,7 @@ interface ArtifactPaneProps {
 export function ArtifactPane({
   artifact,
   versions,
+  theme,
   onSelectVersion,
   onSaveFile,
   onClose,
@@ -33,11 +35,11 @@ export function ArtifactPane({
       setBlobUrl("");
       return;
     }
-    const html = buildSandboxDocument(artifact);
+    const html = buildSandboxDocument(artifact, theme);
     const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
     setBlobUrl(url);
     return () => URL.revokeObjectURL(url);
-  }, [artifact, canPreview]);
+  }, [artifact, canPreview, theme]);
 
   const handleCopy = async () => {
     try {
@@ -75,7 +77,7 @@ export function ArtifactPane({
               ))}
             </select>
           ) : (
-            <span className="chip cyan">v{artifact.version}</span>
+            <span className="chip accent">v{artifact.version}</span>
           )}
         </div>
 

@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { extractThreadArtifacts } from "../lib/artifacts";
 import { renderMarkdownToRawHtml, safeSetHTML } from "../lib/sanitize";
 import type { ArtifactItem, ChatMessage, ChatThread, Project, ToolCallRecord } from "../lib/types";
+import { XaLLMark } from "./XaLLMark";
 
 interface SafeMarkdownProps {
   markdown: string;
@@ -82,7 +83,7 @@ function ToolCallCard({ tc }: { tc: ToolCallRecord }) {
         aria-expanded={open}
       >
         <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-          <Wrench size={13} color="var(--cyan)" />
+          <Wrench size={13} color="var(--accent)" />
           <strong>{tc.toolName}</strong>
           <span style={{ color: "var(--text-muted)" }}>({tc.serverName})</span>
         </span>
@@ -176,15 +177,16 @@ export function ChatView({
         <div className="chat-topbar-title">
           <h1>{thread.title}</h1>
           {project ? (
-            <span className="chip cyan">
+            <span className="chip accent">
               <FolderKanban size={11} />
               {project.name}
             </span>
           ) : null}
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <span className="chip">{thread.model}</span>
-          <span className="chip">{thread.effort.replace("_", " ")}</span>
+        <div className="topbar-meta">
+          <span>{thread.model}</span>
+          <span>·</span>
+          <span>{thread.effort.replace("_", " ")}</span>
         </div>
       </div>
 
@@ -193,7 +195,7 @@ export function ChatView({
           {thread.messages.length === 0 ? (
             <div className="hero-empty">
               <div className="hero-emblem">
-                <img src="./brand/xall-logo-mark-transparent.svg" alt="XaLL AI emblem" />
+                <XaLLMark size={30} />
               </div>
               <h2>What are we building today?</h2>
               <p>
@@ -211,7 +213,7 @@ export function ChatView({
                       onClick={() => onQuickStarter(st.prompt)}
                     >
                       <span className="starter-card-title">
-                        <Icon size={15} color="var(--cyan)" />
+                        <Icon size={15} color="var(--accent)" />
                         {st.title}
                       </span>
                       <span className="starter-card-desc">{st.desc}</span>
@@ -251,7 +253,7 @@ export function ChatView({
                 <article key={msg.id} className="msg-row assistant">
                   <div className="msg-assistant-head">
                     <span className="msg-assistant-avatar">
-                      <img src="./brand/xall-logo-mark-transparent.svg" alt="" />
+                      <XaLLMark size={13} />
                     </span>
                     <strong style={{ color: "var(--text-primary)", fontWeight: 600 }}>
                       {msg.model || thread.model}

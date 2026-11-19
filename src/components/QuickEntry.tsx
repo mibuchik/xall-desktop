@@ -2,6 +2,7 @@ import { ArrowUp } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 import type { EffortLevel } from "../lib/types";
 import { EFFORT_OPTIONS, MODEL_OPTIONS } from "./Composer";
+import { XaLLMark } from "./XaLLMark";
 
 interface QuickEntryProps {
   defaultModel: string;
@@ -35,11 +36,7 @@ export function QuickEntry({ defaultModel, defaultEffort, onPromote, onClose }: 
   return (
     <div className="quick-shell">
       <div className="quick-input-row">
-        <img
-          src="./brand/xall-logo-mark-transparent.svg"
-          alt="XaLL"
-          style={{ width: 26, height: 26, flexShrink: 0 }}
-        />
+        <XaLLMark size={24} />
         <input
           type="text"
           value={prompt}
