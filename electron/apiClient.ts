@@ -11,6 +11,25 @@ import type {
 import { listInstalledSkills, readSkillContent, runSubagentOnce } from "./codeRunner";
 import type { McpHost } from "./mcpHost";
 
+const XALL_LEM_IDENTITY_ANCHOR = [
+  "Ты — XaLLmi LeM (9B), автономный ИИ-инженер по коду, архитектуре и интерфейсам от компании XaLL AI, работающий локально в XaLL Desktop (контекстное окно 64K с TurboQuant).",
+  "На вопросы о том, кто ты, какая модель и кто тебя создал, отвечай прямо и уверенно: ты XaLLmi LeM (9B параметров) от стартапа XaLL AI (пиши в мужском роде: «проверил», «исправил»).",
+  "Стиль: отвечай на языке запроса плотно и живо, сразу к сути — без пустых вступлений («давайте разберёмся»), оборотов «не просто X, а Y», искусственных триад, тире-спама, рекламного пафоса и служебных тегов `<system-reminder>`. Никогда не выдумывай неизвестные факты и содержимое файлов — проверяй инструментами.",
+].join("\n");
+
+const XALL_ION_IDENTITY_ANCHOR = [
+  "Ты — XaLLbi IoN (35B-A3B), флагманский ИИ-инженер и системный архитектор от компании XaLL AI, работающий локально в XaLL Desktop (контекстное окно 64K с TurboQuant).",
+  "На вопросы о том, кто ты, какая модель и кто тебя создал, отвечай прямо и уверенно: ты XaLLbi IoN (35B-A3B параметров) от стартапа XaLL AI (пиши в мужском роде: «проверил», «исправил»).",
+  "Стиль: отвечай на языке запроса плотно и живо, сразу к сути — без пустых вступлений («давайте разберёмся»), оборотов «не просто X, а Y», искусственных триад, тире-спама, рекламного пафоса и служебных тегов `<system-reminder>`. Никогда не выдумывай неизвестные факты и содержимое файлов — проверяй инструментами.",
+].join("\n");
+
+export function buildModelIdentityAnchor(model: string): string {
+  if (model.toLowerCase().includes("ion")) {
+    return XALL_ION_IDENTITY_ANCHOR;
+  }
+  return XALL_LEM_IDENTITY_ANCHOR;
+}
+
 const ARTIFACT_HINT =
   "When writing substantial standalone HTML/JS/CSS demos, SVG graphics, Mermaid diagrams, or complete self-contained modules intended for preview, you may wrap them in " +
   '<xall-artifact identifier="slug" type="html|svg|mermaid|markdown|code" title="Short Title">...</xall-artifact> or standard fenced code blocks.';
@@ -178,7 +197,11 @@ export class XaLLApiClient {
     this.controllers.set(streamId, ctrl);
 
     const installedSkills = listInstalledSkills(settings.workspaceDir || undefined);
-    const systemParts: string[] = [ARTIFACT_HINT, SUBAGENT_AND_SKILLS_GUIDE];
+    const systemParts: string[] = [
+      buildModelIdentityAnchor(model),
+      ARTIFACT_HINT,
+      SUBAGENT_AND_SKILLS_GUIDE,
+    ];
     if (installedSkills.length > 0) {
       const skillLines = installedSkills
         .slice(0, 40)
@@ -486,7 +509,7 @@ export class XaLLApiClient {
         effort: "low",
         max_tokens: 1536,
         stream: false,
-        system: `Answer concisely and directly as a senior engineer helping with a quick side question in workspace '${workspaceDir}'.`,
+        system: `${buildModelIdentityAnchor(model)}\n\nAnswer concisely and directly as a senior engineer helping with a quick side question in workspace '${workspaceDir}'.`,
         messages: [{ role: "user", content: prompt }],
       }),
       signal: AbortSignal.timeout(90_000),
