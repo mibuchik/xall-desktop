@@ -14,9 +14,17 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { extractThreadArtifacts } from "../lib/artifacts";
+import { formatChatMessageModelLabel } from "../lib/externalProviders";
 import type { UiStrings } from "../lib/i18n";
 import { renderMarkdownToRawHtml, safeSetHTML } from "../lib/sanitize";
-import type { ArtifactItem, ChatMessage, ChatThread, Project, ToolCallRecord } from "../lib/types";
+import type {
+  ArtifactItem,
+  ChatMessage,
+  ChatThread,
+  ExternalApiProvider,
+  Project,
+  ToolCallRecord,
+} from "../lib/types";
 import { XaLLMark } from "./XaLLMark";
 
 interface SafeMarkdownProps {
@@ -118,6 +126,7 @@ interface ChatViewProps {
   t: UiStrings;
   thread: ChatThread;
   project?: Project;
+  externalProviders?: ExternalApiProvider[];
   isStreaming: boolean;
   activeArtifactId: string | null;
   canCreateNewChat: boolean;
@@ -130,6 +139,7 @@ export function ChatView({
   t,
   thread,
   project,
+  externalProviders = [],
   isStreaming,
   activeArtifactId,
   canCreateNewChat,
@@ -171,7 +181,7 @@ export function ChatView({
           ) : null}
         </div>
         <div className="topbar-meta">
-          <span>{thread.model}</span>
+          <span>{formatChatMessageModelLabel(thread.model, externalProviders)}</span>
           <span>·</span>
           <span>{t.effortLabels[thread.effort] || thread.effort}</span>
           <button
@@ -250,7 +260,7 @@ export function ChatView({
                       <XaLLMark size={13} />
                     </span>
                     <strong style={{ color: "var(--text-primary)", fontWeight: 560 }}>
-                      {msg.model || thread.model}
+                      {formatChatMessageModelLabel(msg.model || thread.model, externalProviders)}
                     </strong>
                     {msg.effort ? <span>· {t.effortLabels[msg.effort] || msg.effort}</span> : null}
                   </div>

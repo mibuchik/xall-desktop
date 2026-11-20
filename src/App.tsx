@@ -777,6 +777,7 @@ export function App() {
           codeSessions={codeSessions}
           activeCodeSessionId={activeCodeSession?.id ?? null}
           projects={projects}
+          externalProviders={settings.externalProviders || []}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           canCreateNewChat={!isOnEmptyNewChat}
@@ -808,6 +809,7 @@ export function App() {
                   t={t}
                   thread={activeThread}
                   project={activeProject}
+                  externalProviders={settings.externalProviders || []}
                   isStreaming={Boolean(activeStreamId)}
                   activeArtifactId={activeArtifact?.id ?? null}
                   canCreateNewChat={!isOnEmptyNewChat}
@@ -827,6 +829,7 @@ export function App() {
                   megaThink={activeThread.megaThink}
                   projectId={activeThread.projectId}
                   projects={projects}
+                  externalProviders={settings.externalProviders || []}
                   isStreaming={Boolean(activeStreamId)}
                   demoOpenDropdown={demoOpenDropdown}
                   demoSlashOpen={demoSlashOpen}
@@ -914,6 +917,7 @@ export function App() {
               initialDir={activeCodeSession.workspaceDir || settings.workspaceDir}
               recentDirs={settings.recentWorkspaces || []}
               mcpServers={mcpServers}
+              externalProviders={settings.externalProviders || []}
               defaultModel={settings.defaultModel}
               demoSlashOpen={demoSlashOpen}
               onMutateSession={mutateCodeSession}
@@ -967,6 +971,15 @@ export function App() {
           setSettings(next);
           void refreshHealth();
         }}
+        onSaveExternalProvider={async (input) => {
+          const nextProviders = await bridge.saveExternalProvider(input);
+          setSettings((prev) => ({ ...prev, externalProviders: nextProviders }));
+        }}
+        onDeleteExternalProvider={async (providerId) => {
+          const nextProviders = await bridge.deleteExternalProvider(providerId);
+          setSettings((prev) => ({ ...prev, externalProviders: nextProviders }));
+        }}
+        onTestExternalProvider={(input) => bridge.testExternalProvider(input)}
         onSaveMcpServer={async (name: string, cfg: McpServerConfig) => {
           const next = await bridge.saveMcpServer(name, cfg);
           setMcpServers(next);

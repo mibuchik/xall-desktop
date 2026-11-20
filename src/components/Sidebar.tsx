@@ -9,8 +9,9 @@ import {
   Terminal,
   Trash2,
 } from "lucide-react";
+import { formatShortModelBadge } from "../lib/externalProviders";
 import type { UiStrings } from "../lib/i18n";
-import type { ApiHealth, ChatThread, CodeSession, NavTab, Project } from "../lib/types";
+import type { ApiHealth, ChatThread, CodeSession, ExternalApiProvider, NavTab, Project } from "../lib/types";
 
 interface SidebarProps {
   t: UiStrings;
@@ -21,6 +22,7 @@ interface SidebarProps {
   codeSessions: CodeSession[];
   activeCodeSessionId: string | null;
   projects: Project[];
+  externalProviders?: ExternalApiProvider[];
   searchQuery: string;
   onSearchChange: (q: string) => void;
   canCreateNewChat: boolean;
@@ -35,12 +37,6 @@ interface SidebarProps {
   onRefreshHealth: () => void;
   onOpenSettings: () => void;
   mcpCount: number;
-}
-
-function shortModelLabel(model: string): string {
-  if (model.includes("ion")) return "IoN";
-  if (model.includes("auto")) return "Auto";
-  return "LeM";
 }
 
 function shortFolderLabel(dir: string): string {
@@ -59,6 +55,7 @@ export function Sidebar({
   codeSessions,
   activeCodeSessionId,
   projects,
+  externalProviders = [],
   searchQuery,
   onSearchChange,
   canCreateNewChat,
@@ -232,7 +229,7 @@ export function Sidebar({
                       <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{displayTitle}</span>
                     </span>
                     <span className="thread-meta">
-                      <span>{shortModelLabel(item.modelSpec)}</span>
+                      <span>{formatShortModelBadge(item.modelSpec, externalProviders)}</span>
                       <span>·</span>
                       <span>{t.effortLabels[item.effort] || item.effort.replace("_", " ")}</span>
                       {folder ? (
@@ -280,7 +277,7 @@ export function Sidebar({
                 >
                   <span className="thread-title">{displayTitle}</span>
                   <span className="thread-meta">
-                    <span>{shortModelLabel(item.model)}</span>
+                    <span>{formatShortModelBadge(item.model, externalProviders)}</span>
                     <span>·</span>
                     <span>{t.effortLabels[item.effort] || item.effort.replace("_", " ")}</span>
                     {projName ? (

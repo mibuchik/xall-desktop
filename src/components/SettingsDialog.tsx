@@ -1,16 +1,44 @@
-import { Globe, Palette, Plug, Plus, RefreshCw, Server, Terminal, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Globe,
+  KeyRound,
+  Palette,
+  Pencil,
+  Plug,
+  PlugZap,
+  Plus,
+  RefreshCw,
+  Server,
+  Terminal,
+  Trash2,
+  X,
+  XCircle,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  EXTERNAL_PROVIDER_PRESETS,
+  parseModelListText,
+  protocolBadgeLabel,
+  type ExternalProviderPreset,
+} from "../lib/externalProviders";
 import type { UiStrings } from "../lib/i18n";
 import type {
   AppLanguage,
   AppSettings,
   AppTheme,
   EffortLevel,
+  ExternalApiProtocol,
+  ExternalApiProvider,
+  ExternalApiProviderInput,
+  ExternalApiTestInput,
+  ExternalApiTestResult,
   McpServerConfig,
   McpServerStatus,
 } from "../lib/types";
 import { buildEffortSelectOptions, buildModelSelectOptions } from "./Composer";
-import { SelectMenu } from "./SelectMenu";
+import { SelectMenu, type SelectOption } from "./SelectMenu";
 
 const THEME_SWATCHES: Array<{ id: AppTheme; bg: string; dot: string }> = [
   { id: "warm-charcoal", bg: "#1f1e1c", dot: "#6db5be" },
@@ -33,6 +61,9 @@ interface SettingsDialogProps {
   mcpServers: McpServerStatus[];
   onClose: () => void;
   onSaveSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  onSaveExternalProvider: (input: ExternalApiProviderInput) => Promise<void>;
+  onDeleteExternalProvider: (providerId: string) => Promise<void>;
+  onTestExternalProvider: (input: ExternalApiTestInput) => Promise<ExternalApiTestResult>;
   onSaveMcpServer: (name: string, cfg: McpServerConfig) => Promise<void>;
   onRemoveMcpServer: (name: string) => Promise<void>;
   onReloadMcp: () => Promise<void>;
@@ -47,6 +78,9 @@ export function SettingsDialog({
   mcpServers,
   onClose,
   onSaveSettings,
+  onSaveExternalProvider,
+  onDeleteExternalProvider,
+  onTestExternalProvider,
   onSaveMcpServer,
   onRemoveMcpServer,
   onReloadMcp,
@@ -62,13 +96,55 @@ export function SettingsDialog({
     settings.skillsRegistryRepo || "mibuchik/xall-skills",
   );
 
+  // Third-party API provider form state
+  const [editingProviderId, setEditingProviderId] = useState<string | null>(null);
+  const [extName, setExtName] = useState("");
+  const [extProtocol, setExtProtocol] = useState<ExternalApiProtocol>("openai-compatible");
+  const [extBaseUrl, setExtBaseUrl] = useState("https://api.openai.com/v1");
+  const [extApiKey, setExtApiKey] = useState("");
+  const [extShowKey, setExtShowKey] = useState(false);
+  const [extKeyPlaceholder, setExtKeyPlaceholder] = useState("sk-...");
+  const [extModelsText, setExtModelsText] = useState("");
+  const [extBusy, setExtBusy] = useState(false);
+  const [extTesting, setExtTesting] = useState(false);
+  const [extTestResult, setExtTestResult] = useState<ExternalApiTestResult | null>(null);
+
   const [srvName, setSrvName] = useState("");
   const [srvCommand, setSrvCommand] = useState("");
   const [srvArgs, setSrvArgs] = useState("");
   const [busyMcp, setBusyMcp] = useState(false);
 
-  const modelOptions = buildModelSelectOptions(t);
-  const effortOptions = buildEffortSelectOptions(t);
+  const externalProviders = settings.externalProviders || [];
+  const editingProvider = editingProviderId
+    ? externalProviders.find((p) => p.id === editingProviderId) || null
+    : null;
+
+  const modelOptions = useMemo(
+    () => buildModelSelectOptions(t, externalProviders),
+    [t, externalProviders],
+  );
+  const effortOptions = useMemo(() => buildEffortSelectOptions(t), [t]);
+  const protocolOptions = useMemo<Array<SelectOption<ExternalApiProtocol>>>(
+    () => [
+      {
+        value: "openai-compatible",
+        label: t.externalProtocolNames["openai-compatible"],
+        description: t.externalProtocolDescs["openai-compatible"],
+      },
+      {
+        value: "anthropic",
+        label: t.externalProtocolNames.anthropic,
+        description: t.externalProtocolDescs.anthropic,
+      },
+      {
+        value: "gemini",
+        label: t.externalProtocolNames.gemini,
+        description: t.externalProtocolDescs.gemini,
+      },
+    ],
+    [t],
+  );
+  const currentModelSet = useMemo(() => new Set(parseModelListText(extModelsText)), [extModelsText]);
 
   useEffect(() => {
     if (open) setTab(initialTab);
@@ -141,6 +217,115 @@ export function SettingsDialog({
       skillsRegistryRepo: skillsRegistryRepo.trim() || "mibuchik/xall-skills",
     });
     dialogRef.current?.close("saved");
+  };
+
+  const resetExternalForm = () => {
+    setEditingProviderId(null);
+    setExtName("");
+    setExtProtocol("openai-compatible");
+    setExtBaseUrl("https://api.openai.com/v1");
+    setExtApiKey("");
+    setExtShowKey(false);
+    setExtKeyPlaceholder("sk-...");
+    setExtModelsText("");
+    setExtTestResult(null);
+  };
+
+  const applyPreset = (preset: ExternalProviderPreset) => {
+    setEditingProviderId(null);
+    setExtName(preset.name);
+    setExtProtocol(preset.protocol);
+    setExtBaseUrl(preset.baseUrl);
+    setExtKeyPlaceholder(preset.keyPlaceholder);
+    setExtApiKey("");
+    setExtShowKey(false);
+    setExtModelsText(preset.starterModels.join(", "));
+    setExtTestResult(null);
+  };
+
+  const startEditProvider = (prov: ExternalApiProvider) => {
+    setEditingProviderId(prov.id);
+    setExtName(prov.name);
+    setExtProtocol(prov.protocol);
+    setExtBaseUrl(prov.baseUrl);
+    setExtApiKey("");
+    setExtShowKey(false);
+    setExtModelsText(prov.models.join(", "));
+    setExtTestResult(null);
+  };
+
+  const toggleDiscoveredModel = (modelId: string) => {
+    const list = parseModelListText(extModelsText);
+    const next = list.includes(modelId) ? list.filter((m) => m !== modelId) : [...list, modelId];
+    setExtModelsText(next.join(", "));
+  };
+
+  const handleTestExternal = async () => {
+    if (!extBaseUrl.trim()) return;
+    setExtTesting(true);
+    setExtTestResult(null);
+    try {
+      const res = await onTestExternalProvider({
+        id: editingProviderId || undefined,
+        protocol: extProtocol,
+        baseUrl: extBaseUrl.trim(),
+        apiKey: extApiKey.trim() || undefined,
+      });
+      setExtTestResult(res);
+      if (res.ok && res.models.length > 0 && parseModelListText(extModelsText).length === 0) {
+        setExtModelsText(res.models.slice(0, 4).join(", "));
+      }
+    } finally {
+      setExtTesting(false);
+    }
+  };
+
+  const handleSaveExternal = async () => {
+    const models = parseModelListText(extModelsText);
+    if (!extName.trim() || !extBaseUrl.trim() || models.length === 0) return;
+    setExtBusy(true);
+    try {
+      await onSaveExternalProvider({
+        id: editingProviderId || undefined,
+        name: extName.trim(),
+        protocol: extProtocol,
+        baseUrl: extBaseUrl.trim(),
+        apiKey: extApiKey.trim() || undefined,
+        models,
+        enabled: editingProvider?.enabled ?? true,
+      });
+      resetExternalForm();
+    } finally {
+      setExtBusy(false);
+    }
+  };
+
+  const handleToggleExternal = async (prov: ExternalApiProvider) => {
+    setExtBusy(true);
+    try {
+      await onSaveExternalProvider({
+        id: prov.id,
+        name: prov.name,
+        protocol: prov.protocol,
+        baseUrl: prov.baseUrl,
+        models: prov.models,
+        enabled: !prov.enabled,
+      });
+    } finally {
+      setExtBusy(false);
+    }
+  };
+
+  const handleDeleteExternal = async (providerId: string) => {
+    setExtBusy(true);
+    try {
+      await onDeleteExternalProvider(providerId);
+      if (editingProviderId === providerId) {
+        resetExternalForm();
+      }
+    } finally {
+      setExtBusy(false);
+    }
   };
 
   const handleAddMcp = async () => {
@@ -297,6 +482,276 @@ export function SettingsDialog({
 
         {tab === "api" ? (
           <>
+            <div className="ext-provider-section">
+              <div className="ext-section-head">
+                <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                  <PlugZap size={14} color="var(--accent)" />
+                  <span className="field-label">{t.externalApisHeading}</span>
+                  <span className="chip">{externalProviders.length}</span>
+                </div>
+                <span style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.4 }}>
+                  {t.externalApisHint}
+                </span>
+              </div>
+
+              {externalProviders.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>{t.externalApisEmpty}</div>
+              ) : (
+                <div className="ext-provider-list">
+                  {externalProviders.map((prov) => (
+                    <div key={prov.id} className={`mcp-row ext-provider-card ${!prov.enabled ? "is-disabled" : ""}`}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
+                          <span className={`health-dot ${prov.enabled ? "ok" : "warn"}`} />
+                          <strong>{prov.name}</strong>
+                          <span className="chip accent">{protocolBadgeLabel(prov.protocol)}</span>
+                          <span className="chip">{t.externalModelsCount(prov.models.length)}</span>
+                          <span className="chip" title={prov.hasKey ? t.externalKeyStored : t.externalNoKey}>
+                            <KeyRound size={10} />
+                            {prov.hasKey ? prov.keyHint || t.externalKeyStored : t.externalNoKey}
+                          </span>
+                        </div>
+                        <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ padding: "4px 9px", fontSize: 12 }}
+                            disabled={extBusy}
+                            onClick={() => void handleToggleExternal(prov)}
+                          >
+                            {prov.enabled ? t.disable : t.enable}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            disabled={extBusy}
+                            onClick={() => startEditProvider(prov)}
+                            title={t.externalEditBtn}
+                            aria-label={`${t.externalEditBtn} ${prov.name}`}
+                          >
+                            <Pencil size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            style={{ color: "var(--danger)" }}
+                            disabled={extBusy}
+                            onClick={() => void handleDeleteExternal(prov.id)}
+                            aria-label={t.removeItem(prov.name)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="ext-provider-url">{prov.baseUrl}</div>
+                      {prov.models.length > 0 ? (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                          {prov.models.slice(0, 6).map((m) => (
+                            <span key={m} className="chip" style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}>
+                              {m}
+                            </span>
+                          ))}
+                          {prov.models.length > 6 ? (
+                            <span className="chip">+{prov.models.length - 6}</span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="mcp-row ext-form-card">
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <div style={{ fontWeight: 560, fontSize: 13 }}>
+                    {editingProvider ? `${t.externalEditTitle}: ${editingProvider.name}` : t.externalAddTitle}
+                  </div>
+                  {editingProvider ? (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ fontSize: 12, padding: "2px 8px" }}
+                      onClick={resetExternalForm}
+                    >
+                      {t.externalCancelBtn}
+                    </button>
+                  ) : null}
+                </div>
+
+                {!editingProvider ? (
+                  <div className="ext-preset-row">
+                    <span className="ext-preset-label">{t.externalPresetsLabel}</span>
+                    {EXTERNAL_PROVIDER_PRESETS.map((preset) => (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        className={`ext-preset-pill ${extName === preset.name ? "active" : ""}`}
+                        onClick={() => applyPreset(preset)}
+                      >
+                        {preset.name}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="ext-name">
+                      {t.externalNameLabel}
+                    </label>
+                    <input
+                      id="ext-name"
+                      className="field-input"
+                      placeholder="OpenAI / OpenRouter / DeepSeek"
+                      value={extName}
+                      onChange={(e) => setExtName(e.target.value)}
+                    />
+                  </div>
+                  <div className="field-group">
+                    <span className="field-label">{t.externalProtocolLabel}</span>
+                    <SelectMenu
+                      value={extProtocol}
+                      options={protocolOptions}
+                      onChange={(proto) => {
+                        setExtProtocol(proto);
+                        setExtTestResult(null);
+                      }}
+                      ariaLabel={t.externalProtocolLabel}
+                      variant="field"
+                      placement="down"
+                    />
+                  </div>
+                </div>
+
+                <div className="field-group">
+                  <label className="field-label" htmlFor="ext-url">
+                    {t.externalBaseUrlLabel}
+                  </label>
+                  <input
+                    id="ext-url"
+                    className="field-input"
+                    style={{ fontFamily: "var(--font-mono)", fontSize: 12.5 }}
+                    placeholder="https://api.openai.com/v1"
+                    value={extBaseUrl}
+                    onChange={(e) => setExtBaseUrl(e.target.value)}
+                  />
+                </div>
+
+                <div className="field-group">
+                  <label className="field-label" htmlFor="ext-key">
+                    {t.externalApiKeyLabel}
+                  </label>
+                  <div className="ext-key-input-wrap">
+                    <input
+                      id="ext-key"
+                      type={extShowKey ? "text" : "password"}
+                      className="field-input"
+                      style={{ fontFamily: "var(--font-mono)", fontSize: 12.5, paddingRight: 36 }}
+                      placeholder={
+                        editingProvider?.hasKey
+                          ? editingProvider.keyHint || "••••••••"
+                          : extKeyPlaceholder
+                      }
+                      value={extApiKey}
+                      onChange={(e) => setExtApiKey(e.target.value)}
+                      autoComplete="off"
+                    />
+                    <button
+                      type="button"
+                      className="ext-key-toggle"
+                      onClick={() => setExtShowKey((v) => !v)}
+                      aria-label={extShowKey ? "Hide API key" : "Show API key"}
+                    >
+                      {extShowKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                  </div>
+                  {editingProvider?.hasKey ? (
+                    <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                      {t.externalApiKeySavedHint(editingProvider.keyHint || "••••")}
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="field-group">
+                  <label className="field-label" htmlFor="ext-models">
+                    {t.externalModelsLabel}
+                  </label>
+                  <textarea
+                    id="ext-models"
+                    className="field-input ext-models-textarea"
+                    rows={2}
+                    placeholder="gpt-4.1, o4-mini"
+                    value={extModelsText}
+                    onChange={(e) => setExtModelsText(e.target.value)}
+                  />
+                  <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{t.externalModelsHint}</span>
+                </div>
+
+                {extTestResult ? (
+                  <div className={`ext-test-banner ${extTestResult.ok ? "ok" : "err"}`}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5 }}>
+                      {extTestResult.ok ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
+                      <span>
+                        {extTestResult.ok
+                          ? t.externalTestOk(extTestResult.latencyMs, extTestResult.models.length)
+                          : extTestResult.error || "Connection failed"}
+                      </span>
+                    </div>
+                    {extTestResult.ok && extTestResult.models.length > 0 ? (
+                      <div className="ext-discovered-wrap">
+                        <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                          {t.externalUseFetchedModels}
+                        </span>
+                        <div className="ext-discovered-list scroller">
+                          {extTestResult.models.map((m) => {
+                            const selected = currentModelSet.has(m);
+                            return (
+                              <button
+                                key={m}
+                                type="button"
+                                className={`ext-model-pill ${selected ? "selected" : ""}`}
+                                onClick={() => toggleDiscoveredModel(m)}
+                              >
+                                {m}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={extTesting || !extBaseUrl.trim()}
+                    onClick={() => void handleTestExternal()}
+                  >
+                    <RefreshCw size={13} className={extTesting ? "spin" : ""} />
+                    {extTesting ? t.externalTestingBtn : t.externalTestBtn}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={
+                      extBusy ||
+                      !extName.trim() ||
+                      !extBaseUrl.trim() ||
+                      parseModelListText(extModelsText).length === 0
+                    }
+                    onClick={() => void handleSaveExternal()}
+                  >
+                    <Plus size={14} />
+                    {t.externalSaveBtn}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="ext-divider" />
+
             <div className="field-group">
               <label className="field-label" htmlFor="cfg-api-url">
                 {t.apiUrlLabel}

@@ -922,6 +922,7 @@ export class CodeAgentRunner {
     sessionId?: string;
     continueSession?: boolean;
     worktree?: boolean;
+    extraEnv?: Record<string, string>;
     onEvent: (ev: CodeRunEvent) => void;
   }): void {
     const {
@@ -935,6 +936,7 @@ export class CodeAgentRunner {
       sessionId,
       continueSession = false,
       worktree = false,
+      extraEnv,
       onEvent,
     } = params;
     const bin = resolveXallBin();
@@ -983,7 +985,7 @@ export class CodeAgentRunner {
 
     const proc = spawn(bin, args, {
       cwd,
-      env: { ...process.env, PWD: cwd, NO_COLOR: "1" },
+      env: { ...process.env, ...(extraEnv || {}), PWD: cwd, NO_COLOR: "1" },
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.active.set(runId, proc);

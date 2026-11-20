@@ -22,6 +22,11 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  makeExternalCodeModelSpec,
+  parseExternalCodeModelSpec,
+  protocolBadgeLabel,
+} from "../lib/externalProviders";
 import type { UiStrings } from "../lib/i18n";
 import { renderMarkdownToRawHtml, safeSetHTML } from "../lib/sanitize";
 import {
@@ -39,6 +44,7 @@ import type {
   CodeRunRecord,
   CodeSession,
   EffortLevel,
+  ExternalApiProvider,
   McpServerStatus,
   SideQuestionRecord,
   SkillEntry,
@@ -64,6 +70,7 @@ interface CodeWorkspaceProps {
   initialDir: string;
   recentDirs: string[];
   mcpServers: McpServerStatus[];
+  externalProviders?: ExternalApiProvider[];
   defaultModel: string;
   demoSlashOpen?: boolean;
   onMutateSession: (
@@ -118,11 +125,13 @@ function formatToolPreview(input?: Record<string, unknown>): string {
 function RunCard({
   t,
   run,
+  externalProviders = [],
   onRerun,
   onSaveArtifact,
 }: {
   t: UiStrings;
   run: AgentRunRecord;
+  externalProviders?: ExternalApiProvider[];
   onRerun: (run: AgentRunRecord) => void;
   onSaveArtifact?: (run: AgentRunRecord) => Promise<void>;
 }) {
@@ -194,7 +203,14 @@ function RunCard({
     }
   };
 
-  const modelLabel = run.modelSpec.includes("ion") ? "XaLLbi IoN" : "XaLLmi LeM";
+  const extSpec = parseExternalCodeModelSpec(run.modelSpec, externalProviders);
+  const modelLabel = extSpec
+    ? `${extSpec.modelId} (${extSpec.provider.name})`
+    : run.modelSpec.startsWith("ext_") && run.modelSpec.includes("/")
+      ? run.modelSpec.slice(run.modelSpec.indexOf("/") + 1)
+      : run.modelSpec.includes("ion")
+        ? "XaLLbi IoN"
+        : "XaLLmi LeM";
 
   return (
     <article className="code-turn">
@@ -387,6 +403,7 @@ export function CodeWorkspace({
   initialDir,
   recentDirs,
   mcpServers,
+  externalProviders = [],
   defaultModel,
   demoSlashOpen,
   onMutateSession,
@@ -397,6 +414,22 @@ export function CodeWorkspace({
   onWorkspaceDirChanged,
 }: CodeWorkspaceProps) {
   const urlParams = useMemo(() => new URLSearchParams(window.location.search), []);
+
+  const codeModelOptions = useMemo<Array<SelectOption<string>>>(() => {
+    const opts: Array<SelectOption<string>> = [...CODE_MODELS];
+    for (const prov of externalProviders) {
+      if (!prov.enabled) continue;
+      const proto = protocolBadgeLabel(prov.protocol);
+      for (const modelId of prov.models) {
+        opts.push({
+          value: makeExternalCodeModelSpec(prov.id, modelId),
+          label: modelId,
+          description: `${prov.name} · ${proto}`,
+        });
+      }
+    }
+    return opts;
+  }, [externalProviders]);
 
   const [dir, setDir] = useState(session.workspaceDir || initialDir);
   const [tree, setTree] = useState<CodeFileNode[]>([]);
@@ -1314,6 +1347,7 @@ export function CodeWorkspace({
                     key={run.id}
                     t={t}
                     run={run}
+                    externalProviders={externalProviders}
                     onSaveArtifact={handleSaveRunAsArtifact}
                     onRerun={(r) =>
                       void startTask(r.prompt, {
@@ -1402,7 +1436,7 @@ export function CodeWorkspace({
                   </button>
                   <SelectMenu
                     value={modelSpec}
-                    options={CODE_MODELS}
+                    options={codeModelOptions}
                     onChange={setModelSpec}
                     ariaLabel={t.modelLabel}
                     placement="up"

@@ -10,6 +10,7 @@ import type {
   CodeRunRecord,
   CodeSession,
   EffortLevel,
+  ExternalApiProvider,
   Project,
   ProjectFile,
   SideQuestionRecord,
@@ -58,6 +59,7 @@ export function defaultSettings(): AppSettings {
     language: "ru",
     skillsRegistryRepo: "mibuchik/xall-skills",
     skillsRegistryBranch: "main",
+    externalProviders: [],
   };
 }
 
@@ -126,7 +128,37 @@ export class DesktopStore {
   }
 
   getSettings(): AppSettings {
-    return { ...this.data.settings };
+    return {
+      ...this.data.settings,
+      externalProviders: [...(this.data.settings.externalProviders || [])],
+    };
+  }
+
+  listExternalProviders(): ExternalApiProvider[] {
+    return [...(this.data.settings.externalProviders || [])];
+  }
+
+  getExternalProvider(providerId: string): ExternalApiProvider | undefined {
+    return (this.data.settings.externalProviders || []).find((p) => p.id === providerId);
+  }
+
+  upsertExternalProvider(provider: ExternalApiProvider): ExternalApiProvider[] {
+    const prev = this.data.settings.externalProviders || [];
+    const idx = prev.findIndex((p) => p.id === provider.id);
+    const next = idx >= 0 ? prev.map((p, i) => (i === idx ? provider : p)) : [...prev, provider];
+    this.data.settings = { ...this.data.settings, externalProviders: next };
+    this.persist();
+    return [...next];
+  }
+
+  deleteExternalProvider(providerId: string): ExternalApiProvider[] {
+    const prev = this.data.settings.externalProviders || [];
+    const next = prev.filter((p) => p.id !== providerId);
+    if (next.length !== prev.length) {
+      this.data.settings = { ...this.data.settings, externalProviders: next };
+      this.persist();
+    }
+    return [...next];
   }
 
   updateSettings(patch: Partial<AppSettings>): AppSettings {

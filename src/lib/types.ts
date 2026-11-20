@@ -114,6 +114,46 @@ export interface McpServerStatus {
   tools: McpToolDef[];
 }
 
+export type ExternalApiProtocol = "openai-compatible" | "anthropic" | "gemini";
+
+export interface ExternalApiProvider {
+  id: string;
+  name: string;
+  protocol: ExternalApiProtocol;
+  baseUrl: string;
+  models: string[];
+  enabled: boolean;
+  hasKey: boolean;
+  keyHint?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ExternalApiProviderInput {
+  id?: string;
+  name: string;
+  protocol: ExternalApiProtocol;
+  baseUrl: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  models: string[];
+  enabled?: boolean;
+}
+
+export interface ExternalApiTestInput {
+  id?: string;
+  protocol: ExternalApiProtocol;
+  baseUrl: string;
+  apiKey?: string;
+}
+
+export interface ExternalApiTestResult {
+  ok: boolean;
+  latencyMs: number;
+  models: string[];
+  error?: string;
+}
+
 export interface AppSettings {
   apiUrl: string;
   keyPath: string;
@@ -126,6 +166,7 @@ export interface AppSettings {
   language: AppLanguage;
   skillsRegistryRepo?: string;
   skillsRegistryBranch?: string;
+  externalProviders?: ExternalApiProvider[];
 }
 
 export interface ApiHealth {
@@ -326,6 +367,10 @@ export interface XaLLDesktopBridge {
   getInitialState(): Promise<InitialStatePayload>;
   getApiHealth(): Promise<ApiHealth>;
   saveSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
+  listExternalProviders(): Promise<ExternalApiProvider[]>;
+  saveExternalProvider(input: ExternalApiProviderInput): Promise<ExternalApiProvider[]>;
+  deleteExternalProvider(providerId: string): Promise<ExternalApiProvider[]>;
+  testExternalProvider(input: ExternalApiTestInput): Promise<ExternalApiTestResult>;
   createThread(opts?: { projectId?: string | null; title?: string; model?: string; effort?: EffortLevel }): Promise<ChatThread>;
   updateThread(threadId: string, patch: Partial<Pick<ChatThread, "title" | "projectId" | "model" | "effort" | "megaThink">>): Promise<ChatThread | null>;
   deleteThread(threadId: string): Promise<boolean>;

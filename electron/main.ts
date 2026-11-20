@@ -2,11 +2,19 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from "electron";
+import {
+  maskApiKey,
+  normalizeBaseUrl,
+  slugifyProviderId,
+} from "../src/lib/externalProviders";
 import type {
   AppSettings,
   Attachment,
   ChatMessage,
   EffortLevel,
+  ExternalApiProvider,
+  ExternalApiProviderInput,
+  ExternalApiTestInput,
   InitialStatePayload,
   McpServerConfig,
   SkillInstallScope,
@@ -26,6 +34,7 @@ import {
   readSkillContent,
 } from "./codeRunner";
 import { McpHost } from "./mcpHost";
+import { ProviderSecretsStore, syncExternalProvidersToXallConfig } from "./providerSecrets";
 import { SkillStoreClient } from "./skillStore";
 import { DesktopStore } from "./store";
 
@@ -40,7 +49,8 @@ const isSmokeTest = process.argv.includes("--smoke-exit");
 const startedQuick = process.argv.includes("--quick");
 
 const store = new DesktopStore();
-const apiClient = new XaLLApiClient();
+const providerSecrets = new ProviderSecretsStore();
+const apiClient = new XaLLApiClient(providerSecrets);
 const mcpHost = new McpHost();
 const codeRunner = new CodeAgentRunner();
 const shellRunner = new ShellTaskRunner();
@@ -241,6 +251,78 @@ function registerIpcHandlers(): void {
   ipcMain.handle("app:get-api-health", () => apiClient.checkHealth(store.getSettings()));
 
   ipcMain.handle("app:save-settings", (_ev, patch: Partial<AppSettings>) => store.updateSettings(patch));
+
+  ipcMain.handle("providers:list", () => store.listExternalProviders());
+
+  ipcMain.handle("providers:save", (_ev, input: ExternalApiProviderInput): ExternalApiProvider[] => {
+    const existingList = store.listExternalProviders();
+    const existing = input.id ? existingList.find((p) => p.id === input.id) : undefined;
+    const id = existing
+      ? existing.id
+      : slugifyProviderId(
+          input.name,
+          new Set(existingList.map((p) => p.id)),
+        );
+    const now = Date.now();
+    const cleanModels = Array.from(
+      new Set((input.models || []).map((m) => m.trim()).filter(Boolean)),
+    );
+
+    let hasKey = existing?.hasKey ?? false;
+    let keyHint = existing?.keyHint;
+
+    if (input.clearApiKey) {
+      providerSecrets.deleteKey(id);
+      hasKey = false;
+      keyHint = undefined;
+    } else if (typeof input.apiKey === "string" && input.apiKey.trim()) {
+      const cleanKey = input.apiKey.trim();
+      providerSecrets.setKey(id, cleanKey);
+      hasKey = true;
+      keyHint = maskApiKey(cleanKey);
+    } else {
+      // Re-verify secret existence on disk
+      const storedKey = providerSecrets.getKey(id);
+      hasKey = Boolean(storedKey);
+      if (storedKey && !keyHint) keyHint = maskApiKey(storedKey);
+    }
+
+    const record: ExternalApiProvider = {
+      id,
+      name: input.name.trim() || "Custom API",
+      protocol: input.protocol,
+      baseUrl: normalizeBaseUrl(input.baseUrl, input.protocol),
+      models: cleanModels,
+      enabled: input.enabled ?? existing?.enabled ?? true,
+      hasKey,
+      keyHint,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+
+    const next = store.upsertExternalProvider(record);
+    try {
+      syncExternalProvidersToXallConfig(next);
+    } catch {
+      // Non-fatal if xall CLI config is absent
+    }
+    return next;
+  });
+
+  ipcMain.handle("providers:delete", (_ev, providerId: string): ExternalApiProvider[] => {
+    providerSecrets.deleteKey(providerId);
+    const next = store.deleteExternalProvider(providerId);
+    try {
+      syncExternalProvidersToXallConfig(next);
+    } catch {
+      // Non-fatal if xall CLI config is absent
+    }
+    return next;
+  });
+
+  ipcMain.handle("providers:test", (_ev, input: ExternalApiTestInput) =>
+    apiClient.testExternalProvider(input),
+  );
 
   ipcMain.handle(
     "thread:create",
@@ -526,9 +608,18 @@ function registerIpcHandlers(): void {
       }
       const runId = `run_${crypto.randomBytes(6).toString("hex")}`;
       const sender = event.sender;
+      const extProviders = store.listExternalProviders();
+      if (extProviders.some((p) => p.enabled)) {
+        try {
+          syncExternalProvidersToXallConfig(extProviders);
+        } catch {
+          // Best-effort sync before CLI invocation
+        }
+      }
       codeRunner.startRun({
         runId,
         ...params,
+        extraEnv: providerSecrets.buildCodeEnvOverrides(extProviders),
         onEvent: (ev) => {
           if (!sender.isDestroyed()) {
             sender.send("code:run-event", ev);

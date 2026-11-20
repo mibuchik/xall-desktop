@@ -7,7 +7,18 @@ import {
   type ParsedSlashCommand,
   type SlashSuggestionItem,
 } from "../lib/slashCommands";
-import type { AppLanguage, Attachment, EffortLevel, Project, SkillEntry } from "../lib/types";
+import {
+  makeExternalChatModelValue,
+  protocolBadgeLabel,
+} from "../lib/externalProviders";
+import type {
+  AppLanguage,
+  Attachment,
+  EffortLevel,
+  ExternalApiProvider,
+  Project,
+  SkillEntry,
+} from "../lib/types";
 import { SelectMenu, type SelectOption } from "./SelectMenu";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 
@@ -27,12 +38,27 @@ export const EFFORT_KEYS: EffortLevel[] = [
   "over_ultra",
 ];
 
-export function buildModelSelectOptions(t: UiStrings): Array<SelectOption<string>> {
-  return MODEL_OPTIONS.map((m) => ({
+export function buildModelSelectOptions(
+  t: UiStrings,
+  externalProviders: readonly ExternalApiProvider[] = [],
+): Array<SelectOption<string>> {
+  const base: Array<SelectOption<string>> = MODEL_OPTIONS.map((m) => ({
     value: m.value,
     label: m.label,
     description: t.modelDescriptions[m.value],
   }));
+  for (const prov of externalProviders) {
+    if (!prov.enabled) continue;
+    const proto = protocolBadgeLabel(prov.protocol);
+    for (const modelId of prov.models) {
+      base.push({
+        value: makeExternalChatModelValue(prov.id, modelId),
+        label: modelId,
+        description: `${prov.name} · ${proto}`,
+      });
+    }
+  }
+  return base;
 }
 
 export function buildEffortSelectOptions(t: UiStrings): Array<SelectOption<EffortLevel>> {
@@ -52,6 +78,7 @@ interface ComposerProps {
   megaThink: boolean;
   projectId: string | null;
   projects: Project[];
+  externalProviders?: ExternalApiProvider[];
   isStreaming: boolean;
   demoOpenDropdown?: string | null;
   demoSlashOpen?: boolean;
@@ -93,6 +120,7 @@ export function Composer({
   megaThink,
   projectId,
   projects,
+  externalProviders = [],
   isStreaming,
   demoOpenDropdown,
   demoSlashOpen,
@@ -130,7 +158,10 @@ export function Composer({
     setSlashActiveIdx(0);
   }, [text]);
 
-  const modelOptions = buildModelSelectOptions(t);
+  const modelOptions = useMemo(
+    () => buildModelSelectOptions(t, externalProviders),
+    [t, externalProviders],
+  );
   const effortOptions = buildEffortSelectOptions(t);
   const projectOptions: Array<SelectOption<string>> = [
     { value: "", label: t.noProject },

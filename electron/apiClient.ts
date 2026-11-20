@@ -1,9 +1,18 @@
 import fs from "node:fs";
+import {
+  isBuiltInXaLLModel,
+  normalizeBaseUrl,
+  parseExternalChatModelValue,
+  parseExternalCodeModelSpec,
+} from "../src/lib/externalProviders";
 import type {
   ApiHealth,
   AppSettings,
   ChatMessage,
   EffortLevel,
+  ExternalApiProtocol,
+  ExternalApiProvider,
+  ExternalApiTestResult,
   Project,
   StreamEvent,
   ToolCallRecord,
@@ -37,7 +46,11 @@ const ARTIFACT_HINT =
  * Tools, subagents, skills, and MCP execution live exclusively in the Code tab.
  */
 export function buildChatSystemPrompt(model: string, project?: Project): string {
-  const systemParts: string[] = [buildModelIdentityAnchor(model), ARTIFACT_HINT];
+  const systemParts: string[] = [];
+  if (isBuiltInXaLLModel(model)) {
+    systemParts.push(buildModelIdentityAnchor(model));
+  }
+  systemParts.push(ARTIFACT_HINT);
   if (project) {
     if (project.systemPrompt) {
       systemParts.push(`Project instructions (${project.name}):\n${project.systemPrompt}`);
@@ -62,8 +75,206 @@ function readApiKey(keyPath: string): string | null {
   }
 }
 
+export interface SecretKeyResolver {
+  getKey(providerId: string): string | null;
+}
+
+/**
+ * Incrementally separates inline `<think>...</think>` blocks from normal text
+ * for OpenAI-compatible gateways that stream reasoning inside `delta.content`.
+ */
+export class InlineThinkSplitter {
+  private inThink = false;
+  private carry = "";
+
+  push(chunk: string): Array<{ kind: "thinking" | "text"; text: string }> {
+    const out: Array<{ kind: "thinking" | "text"; text: string }> = [];
+    let data = this.carry + chunk;
+    this.carry = "";
+
+    while (data.length > 0) {
+      const targetTag = this.inThink ? "</think>" : "<think>";
+      const idx = data.indexOf(targetTag);
+      if (idx !== -1) {
+        const before = data.slice(0, idx);
+        if (before) {
+          out.push({ kind: this.inThink ? "thinking" : "text", text: before });
+        }
+        this.inThink = !this.inThink;
+        data = data.slice(idx + targetTag.length);
+        continue;
+      }
+
+      // Hold a trailing partial prefix of the target tag across chunk boundaries
+      let holdLen = 0;
+      const maxCheck = Math.min(targetTag.length - 1, data.length);
+      for (let k = maxCheck; k >= 1; k--) {
+        if (data.endsWith(targetTag.slice(0, k))) {
+          holdLen = k;
+          break;
+        }
+      }
+      const safe = holdLen > 0 ? data.slice(0, -holdLen) : data;
+      if (safe) {
+        out.push({ kind: this.inThink ? "thinking" : "text", text: safe });
+      }
+      this.carry = holdLen > 0 ? data.slice(-holdLen) : "";
+      break;
+    }
+    return out;
+  }
+
+  flush(): Array<{ kind: "thinking" | "text"; text: string }> {
+    if (!this.carry) return [];
+    const leftover = this.carry;
+    this.carry = "";
+    return [{ kind: this.inThink ? "thinking" : "text", text: leftover }];
+  }
+}
+
+async function consumeSseStream(
+  body: ReadableStream<Uint8Array>,
+  onData: (dataLine: string) => void,
+): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+
+  const processBlock = (rawBlock: string) => {
+    const dataLines: string[] = [];
+    for (const line of rawBlock.split("\n")) {
+      const trimmed = line.replace(/\r$/, "");
+      if (trimmed.startsWith("data:")) {
+        dataLines.push(trimmed.slice(5).trim());
+      }
+    }
+    const payload = dataLines.join("\n").trim();
+    if (payload) onData(payload);
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+    let sepIdx: number;
+    while ((sepIdx = buf.indexOf("\n\n")) !== -1) {
+      const rawBlock = buf.slice(0, sepIdx);
+      buf = buf.slice(sepIdx + 2);
+      processBlock(rawBlock);
+    }
+  }
+  buf += decoder.decode().replace(/\r\n/g, "\n");
+  if (buf.trim()) {
+    processBlock(buf);
+  }
+}
+
+function buildAnthropicMessages(history: ChatMessage[]): Array<{ role: "user" | "assistant"; content: unknown }> {
+  const out: Array<{ role: "user" | "assistant"; content: unknown }> = [];
+  for (const m of history) {
+    if (m.role === "user") {
+      const blocks: Array<Record<string, unknown>> = [];
+      for (const att of m.attachments || []) {
+        if (att.dataUrl && att.mimeType.startsWith("image/")) {
+          const b64 = att.dataUrl.split(",")[1] || "";
+          if (b64) {
+            blocks.push({
+              type: "image",
+              source: { type: "base64", media_type: att.mimeType, data: b64 },
+            });
+          }
+        } else if (att.textContent) {
+          blocks.push({
+            type: "text",
+            text: `[Attached file: ${att.name}]\n\`\`\`\n${att.textContent.slice(0, 32_000)}\n\`\`\``,
+          });
+        }
+      }
+      blocks.push({ type: "text", text: m.content });
+      out.push({ role: "user", content: blocks.length === 1 ? m.content : blocks });
+    } else if (m.content.trim()) {
+      out.push({ role: "assistant", content: m.content });
+    }
+  }
+  return out;
+}
+
+function buildOpenAiMessages(
+  systemPrompt: string,
+  history: ChatMessage[],
+): Array<{ role: "system" | "user" | "assistant"; content: unknown }> {
+  const out: Array<{ role: "system" | "user" | "assistant"; content: unknown }> = [];
+  if (systemPrompt.trim()) {
+    out.push({ role: "system", content: systemPrompt });
+  }
+  for (const m of history) {
+    if (m.role === "user") {
+      const parts: Array<Record<string, unknown>> = [];
+      let hasImage = false;
+      for (const att of m.attachments || []) {
+        if (att.dataUrl && att.mimeType.startsWith("image/")) {
+          hasImage = true;
+          parts.push({ type: "image_url", image_url: { url: att.dataUrl } });
+        } else if (att.textContent) {
+          parts.push({
+            type: "text",
+            text: `[Attached file: ${att.name}]\n\`\`\`\n${att.textContent.slice(0, 32_000)}\n\`\`\``,
+          });
+        }
+      }
+      parts.push({ type: "text", text: m.content });
+      if (!hasImage && parts.length === 1) {
+        out.push({ role: "user", content: m.content });
+      } else if (!hasImage) {
+        out.push({
+          role: "user",
+          content: parts.map((p) => String(p.text || "")).join("\n\n"),
+        });
+      } else {
+        out.push({ role: "user", content: parts });
+      }
+    } else if (m.content.trim()) {
+      out.push({ role: "assistant", content: m.content });
+    }
+  }
+  return out;
+}
+
+function buildGeminiContents(
+  history: ChatMessage[],
+): Array<{ role: "user" | "model"; parts: Array<Record<string, unknown>> }> {
+  const out: Array<{ role: "user" | "model"; parts: Array<Record<string, unknown>> }> = [];
+  for (const m of history) {
+    if (m.role === "user") {
+      const parts: Array<Record<string, unknown>> = [];
+      for (const att of m.attachments || []) {
+        if (att.dataUrl && att.mimeType.startsWith("image/")) {
+          const b64 = att.dataUrl.split(",")[1] || "";
+          if (b64) {
+            parts.push({ inlineData: { mimeType: att.mimeType, data: b64 } });
+          }
+        } else if (att.textContent) {
+          parts.push({
+            text: `[Attached file: ${att.name}]\n\`\`\`\n${att.textContent.slice(0, 32_000)}\n\`\`\``,
+          });
+        }
+      }
+      parts.push({ text: m.content });
+      out.push({ role: "user", parts });
+    } else if (m.content.trim()) {
+      out.push({ role: "model", parts: [{ text: m.content }] });
+    }
+  }
+  return out;
+}
+
 export class XaLLApiClient {
   private controllers = new Map<string, AbortController>();
+  private secrets?: SecretKeyResolver;
+
+  constructor(secrets?: SecretKeyResolver) {
+    this.secrets = secrets;
+  }
 
   async checkHealth(settings: AppSettings): Promise<ApiHealth> {
     const base = settings.apiUrl.replace(/\/+$/, "");
@@ -121,12 +332,142 @@ export class XaLLApiClient {
     }
   }
 
+  async testExternalProvider(params: {
+    id?: string;
+    protocol: ExternalApiProtocol;
+    baseUrl: string;
+    apiKey?: string;
+  }): Promise<ExternalApiTestResult> {
+    const t0 = Date.now();
+    const base = normalizeBaseUrl(params.baseUrl, params.protocol);
+    const resolvedKey = params.apiKey?.trim() || (params.id ? this.secrets?.getKey(params.id) || "" : "");
+
+    try {
+      if (params.protocol === "anthropic") {
+        const headers: Record<string, string> = {
+          "anthropic-version": "2023-06-01",
+        };
+        if (resolvedKey) headers["x-api-key"] = resolvedKey;
+        const url = base.endsWith("/v1") ? `${base}/models` : `${base}/v1/models`;
+        const resp = await fetch(url, { headers, signal: AbortSignal.timeout(12_000) });
+        if (!resp.ok) {
+          const text = await resp.text().catch(() => `HTTP ${resp.status}`);
+          return {
+            ok: false,
+            latencyMs: Date.now() - t0,
+            models: [],
+            error: `HTTP ${resp.status}: ${text.slice(0, 220)}`,
+          };
+        }
+        const json = (await resp.json()) as { data?: Array<{ id?: string }> };
+        const models = Array.from(
+          new Set((json.data || []).map((m) => String(m.id || "").trim()).filter(Boolean)),
+        )
+          .sort()
+          .slice(0, 80);
+        return { ok: true, latencyMs: Date.now() - t0, models };
+      }
+
+      if (params.protocol === "gemini") {
+        const headers: Record<string, string> = {};
+        if (resolvedKey) headers["x-goog-api-key"] = resolvedKey;
+        const url = `${base}/models?pageSize=100`;
+        const resp = await fetch(url, { headers, signal: AbortSignal.timeout(12_000) });
+        if (!resp.ok) {
+          const text = await resp.text().catch(() => `HTTP ${resp.status}`);
+          return {
+            ok: false,
+            latencyMs: Date.now() - t0,
+            models: [],
+            error: `HTTP ${resp.status}: ${text.slice(0, 220)}`,
+          };
+        }
+        const json = (await resp.json()) as {
+          models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+        };
+        const models = Array.from(
+          new Set(
+            (json.models || [])
+              .filter(
+                (m) =>
+                  !m.supportedGenerationMethods ||
+                  m.supportedGenerationMethods.includes("generateContent") ||
+                  m.supportedGenerationMethods.includes("streamGenerateContent"),
+              )
+              .map((m) => String(m.name || "").replace(/^models\//, "").trim())
+              .filter(Boolean),
+          ),
+        )
+          .sort()
+          .slice(0, 80);
+        return { ok: true, latencyMs: Date.now() - t0, models };
+      }
+
+      // openai-compatible
+      const headers: Record<string, string> = {};
+      if (resolvedKey) headers.Authorization = `Bearer ${resolvedKey}`;
+      const resp = await fetch(`${base}/models`, { headers, signal: AbortSignal.timeout(12_000) });
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => `HTTP ${resp.status}`);
+        return {
+          ok: false,
+          latencyMs: Date.now() - t0,
+          models: [],
+          error: `HTTP ${resp.status}: ${text.slice(0, 220)}`,
+        };
+      }
+      const json = (await resp.json()) as { data?: Array<{ id?: string }>; models?: Array<{ id?: string; name?: string }> };
+      const rawList = Array.isArray(json.data)
+        ? json.data.map((m) => String(m.id || "").trim())
+        : Array.isArray(json.models)
+          ? json.models.map((m) => String(m.id || m.name || "").trim())
+          : [];
+      const models = Array.from(new Set(rawList.filter(Boolean)))
+        .sort()
+        .slice(0, 100);
+      return { ok: true, latencyMs: Date.now() - t0, models };
+    } catch (err) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - t0,
+        models: [],
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
   stopStream(streamId: string): void {
     const ctrl = this.controllers.get(streamId);
     if (ctrl) {
       ctrl.abort();
       this.controllers.delete(streamId);
     }
+  }
+
+  private resolveExternalProvider(
+    settings: AppSettings,
+    model: string,
+  ): { provider: ExternalApiProvider; modelId: string } | null {
+    const providers = settings.externalProviders || [];
+    const extChat = parseExternalChatModelValue(model);
+    if (extChat) {
+      const provider = providers.find((p) => p.id === extChat.providerId);
+      if (!provider) {
+        throw new Error(`External API provider '${extChat.providerId}' not found. Reconfigure it in Settings → API.`);
+      }
+      if (!provider.enabled) {
+        throw new Error(`External API provider '${provider.name}' is disabled in Settings → API.`);
+      }
+      return { provider, modelId: extChat.modelId };
+    }
+    const extCode = parseExternalCodeModelSpec(model, providers);
+    if (extCode) {
+      if (!extCode.provider.enabled) {
+        throw new Error(`External API provider '${extCode.provider.name}' is disabled in Settings → API.`);
+      }
+      return extCode;
+    }
+    return null;
   }
 
   async streamConversation(params: {
@@ -141,51 +482,50 @@ export class XaLLApiClient {
     onEvent: (ev: StreamEvent) => void;
   }): Promise<{ content: string; thinking: string; toolCalls: ToolCallRecord[]; routedModel?: string }> {
     const { streamId, threadId, settings, model, effort, megaThink, history, project, onEvent } = params;
+
+    let externalTarget: { provider: ExternalApiProvider; modelId: string } | null = null;
+    try {
+      externalTarget = this.resolveExternalProvider(settings, model);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onEvent({ streamId, threadId, type: "error", error: msg });
+      throw err;
+    }
+
+    const ctrl = new AbortController();
+    this.controllers.set(streamId, ctrl);
+    const systemPrompt = buildChatSystemPrompt(model, project);
+
+    if (externalTarget) {
+      return this.streamExternalConversation({
+        streamId,
+        threadId,
+        provider: externalTarget.provider,
+        modelId: externalTarget.modelId,
+        effort,
+        systemPrompt,
+        history,
+        ctrl,
+        onEvent,
+      });
+    }
+
+    // Default local XaLL API gateway (`/v1/messages`)
     const base = settings.apiUrl.replace(/\/+$/, "");
     const key = readApiKey(settings.keyPath);
     if (!key) {
+      this.controllers.delete(streamId);
       const msg = `XaLL API key missing at ${settings.keyPath}. Run 'xall-api init' or update key path in Settings.`;
       onEvent({ streamId, threadId, type: "error", error: msg });
       throw new Error(msg);
     }
 
-    const ctrl = new AbortController();
-    this.controllers.set(streamId, ctrl);
-
-    const systemPrompt = buildChatSystemPrompt(model, project);
-
-    const anthMessages: Array<{ role: "user" | "assistant"; content: unknown }> = [];
-    for (const m of history) {
-      if (m.role === "user") {
-        const blocks: Array<Record<string, unknown>> = [];
-        for (const att of m.attachments || []) {
-          if (att.dataUrl && att.mimeType.startsWith("image/")) {
-            const b64 = att.dataUrl.split(",")[1] || "";
-            if (b64) {
-              blocks.push({
-                type: "image",
-                source: { type: "base64", media_type: att.mimeType, data: b64 },
-              });
-            }
-          } else if (att.textContent) {
-            blocks.push({
-              type: "text",
-              text: `[Attached file: ${att.name}]\n\`\`\`\n${att.textContent.slice(0, 32_000)}\n\`\`\``,
-            });
-          }
-        }
-        blocks.push({ type: "text", text: m.content });
-        anthMessages.push({ role: "user", content: blocks.length === 1 ? m.content : blocks });
-      } else if (m.content.trim()) {
-        anthMessages.push({ role: "assistant", content: m.content });
-      }
-    }
-
+    const anthMessages = buildAnthropicMessages(history);
     let fullText = "";
     let fullThinking = "";
     let routedModel: string | undefined;
     const allToolCalls: ToolCallRecord[] = [];
-    let finalUsage = { input_tokens: 0, output_tokens: 0 };
+    const finalUsage = { input_tokens: 0, output_tokens: 0 };
 
     try {
       const body: Record<string, unknown> = {
@@ -219,56 +559,38 @@ export class XaLLApiClient {
         onEvent({ streamId, threadId, type: "routed", routedModel });
       }
 
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let sepIdx: number;
-        while ((sepIdx = buf.indexOf("\n\n")) !== -1) {
-          const rawBlock = buf.slice(0, sepIdx);
-          buf = buf.slice(sepIdx + 2);
-          let dataLine = "";
-          for (const line of rawBlock.split("\n")) {
-            if (line.startsWith("data:")) {
-              dataLine += line.slice(5).trim();
-            }
-          }
-          if (!dataLine) continue;
-          let ev: Record<string, unknown>;
-          try {
-            ev = JSON.parse(dataLine) as Record<string, unknown>;
-          } catch {
-            continue;
-          }
-          const evType = String(ev.type || "");
-          if (evType === "message_start") {
-            const msgObj = ev.message as { usage?: { input_tokens?: number } } | undefined;
-            if (msgObj?.usage?.input_tokens) {
-              finalUsage.input_tokens = msgObj.usage.input_tokens;
-            }
-          } else if (evType === "content_block_delta") {
-            const d = ev.delta as Record<string, unknown> | undefined;
-            if (!d) continue;
-            if (d.type === "thinking_delta" && typeof d.thinking === "string") {
-              fullThinking += d.thinking;
-              onEvent({ streamId, threadId, type: "thinking_delta", delta: d.thinking });
-            } else if (d.type === "text_delta" && typeof d.text === "string") {
-              fullText += d.text;
-              onEvent({ streamId, threadId, type: "text_delta", delta: d.text });
-            }
-          } else if (evType === "message_delta") {
-            const u = ev.usage as { output_tokens?: number } | undefined;
-            if (u?.output_tokens) finalUsage.output_tokens += u.output_tokens;
-          } else if (evType === "error") {
-            const errObj = ev.error as { message?: string } | undefined;
-            throw new Error(errObj?.message || "Upstream stream error");
-          }
+      await consumeSseStream(resp.body, (dataLine) => {
+        if (dataLine === "[DONE]") return;
+        let ev: Record<string, unknown>;
+        try {
+          ev = JSON.parse(dataLine) as Record<string, unknown>;
+        } catch {
+          return;
         }
-      }
+        const evType = String(ev.type || "");
+        if (evType === "message_start") {
+          const msgObj = ev.message as { usage?: { input_tokens?: number } } | undefined;
+          if (msgObj?.usage?.input_tokens) {
+            finalUsage.input_tokens = msgObj.usage.input_tokens;
+          }
+        } else if (evType === "content_block_delta") {
+          const d = ev.delta as Record<string, unknown> | undefined;
+          if (!d) return;
+          if (d.type === "thinking_delta" && typeof d.thinking === "string") {
+            fullThinking += d.thinking;
+            onEvent({ streamId, threadId, type: "thinking_delta", delta: d.thinking });
+          } else if (d.type === "text_delta" && typeof d.text === "string") {
+            fullText += d.text;
+            onEvent({ streamId, threadId, type: "text_delta", delta: d.text });
+          }
+        } else if (evType === "message_delta") {
+          const u = ev.usage as { output_tokens?: number } | undefined;
+          if (u?.output_tokens) finalUsage.output_tokens += u.output_tokens;
+        } else if (evType === "error") {
+          const errObj = ev.error as { message?: string } | undefined;
+          throw new Error(errObj?.message || "Upstream stream error");
+        }
+      });
 
       onEvent({ streamId, threadId, type: "done", usage: finalUsage });
       return { content: fullText, thinking: fullThinking, toolCalls: allToolCalls, routedModel };
@@ -285,6 +607,239 @@ export class XaLLApiClient {
     }
   }
 
+  private async streamExternalConversation(params: {
+    streamId: string;
+    threadId: string;
+    provider: ExternalApiProvider;
+    modelId: string;
+    effort: EffortLevel;
+    systemPrompt: string;
+    history: ChatMessage[];
+    ctrl: AbortController;
+    onEvent: (ev: StreamEvent) => void;
+  }): Promise<{ content: string; thinking: string; toolCalls: ToolCallRecord[]; routedModel?: string }> {
+    const { streamId, threadId, provider, modelId, effort, systemPrompt, history, ctrl, onEvent } = params;
+    const base = normalizeBaseUrl(provider.baseUrl, provider.protocol);
+    const apiKey = this.secrets?.getKey(provider.id) || "";
+    const routedModel = `${modelId} (${provider.name})`;
+    const finalUsage = { input_tokens: 0, output_tokens: 0 };
+    let fullText = "";
+    let fullThinking = "";
+
+    try {
+      onEvent({ streamId, threadId, type: "routed", routedModel });
+
+      if (provider.protocol === "anthropic") {
+        if (!apiKey) {
+          throw new Error(`API key is required for ${provider.name}. Add it in Settings → API.`);
+        }
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+          "x-api-key": apiKey,
+          "anthropic-version": "2023-06-01",
+        };
+        const url = base.endsWith("/v1") ? `${base}/messages` : `${base}/v1/messages`;
+        const resp = await fetch(url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            model: modelId,
+            max_tokens: effort === "ultra_low" ? 2048 : 8192,
+            stream: true,
+            system: systemPrompt,
+            messages: buildAnthropicMessages(history),
+          }),
+          signal: ctrl.signal,
+        });
+        if (!resp.ok || !resp.body) {
+          const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
+          throw new Error(`${provider.name} API error (${resp.status}): ${errText.slice(0, 300)}`);
+        }
+        await consumeSseStream(resp.body, (dataLine) => {
+          if (dataLine === "[DONE]") return;
+          let ev: Record<string, unknown>;
+          try {
+            ev = JSON.parse(dataLine) as Record<string, unknown>;
+          } catch {
+            return;
+          }
+          const evType = String(ev.type || "");
+          if (evType === "message_start") {
+            const msgObj = ev.message as { usage?: { input_tokens?: number } } | undefined;
+            if (msgObj?.usage?.input_tokens) finalUsage.input_tokens = msgObj.usage.input_tokens;
+          } else if (evType === "content_block_delta") {
+            const d = ev.delta as Record<string, unknown> | undefined;
+            if (!d) return;
+            if (d.type === "thinking_delta" && typeof d.thinking === "string") {
+              fullThinking += d.thinking;
+              onEvent({ streamId, threadId, type: "thinking_delta", delta: d.thinking });
+            } else if (d.type === "text_delta" && typeof d.text === "string") {
+              fullText += d.text;
+              onEvent({ streamId, threadId, type: "text_delta", delta: d.text });
+            }
+          } else if (evType === "message_delta") {
+            const u = ev.usage as { output_tokens?: number } | undefined;
+            if (u?.output_tokens) finalUsage.output_tokens += u.output_tokens;
+          } else if (evType === "error") {
+            const errObj = ev.error as { message?: string } | undefined;
+            throw new Error(errObj?.message || `${provider.name} stream error`);
+          }
+        });
+      } else if (provider.protocol === "gemini") {
+        if (!apiKey) {
+          throw new Error(`API key is required for ${provider.name}. Add it in Settings → API.`);
+        }
+        const url = `${base}/models/${encodeURIComponent(modelId)}:streamGenerateContent?alt=sse`;
+        const resp = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
+          },
+          body: JSON.stringify({
+            ...(systemPrompt.trim() ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
+            contents: buildGeminiContents(history),
+            generationConfig: {
+              maxOutputTokens: effort === "ultra_low" ? 2048 : 8192,
+            },
+          }),
+          signal: ctrl.signal,
+        });
+        if (!resp.ok || !resp.body) {
+          const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
+          throw new Error(`${provider.name} API error (${resp.status}): ${errText.slice(0, 300)}`);
+        }
+        await consumeSseStream(resp.body, (dataLine) => {
+          if (dataLine === "[DONE]") return;
+          let ev: Record<string, unknown>;
+          try {
+            ev = JSON.parse(dataLine) as Record<string, unknown>;
+          } catch {
+            return;
+          }
+          const errObj = ev.error as { message?: string } | undefined;
+          if (errObj?.message) {
+            throw new Error(errObj.message);
+          }
+          const candidates = ev.candidates as
+            | Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>
+            | undefined;
+          const parts = candidates?.[0]?.content?.parts || [];
+          for (const part of parts) {
+            if (typeof part.text !== "string" || !part.text) continue;
+            if (part.thought) {
+              fullThinking += part.text;
+              onEvent({ streamId, threadId, type: "thinking_delta", delta: part.text });
+            } else {
+              fullText += part.text;
+              onEvent({ streamId, threadId, type: "text_delta", delta: part.text });
+            }
+          }
+          const usage = ev.usageMetadata as
+            | { promptTokenCount?: number; candidatesTokenCount?: number }
+            | undefined;
+          if (usage?.promptTokenCount) finalUsage.input_tokens = usage.promptTokenCount;
+          if (usage?.candidatesTokenCount) finalUsage.output_tokens = usage.candidatesTokenCount;
+        });
+      } else {
+        // openai-compatible
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+        const resp = await fetch(`${base}/chat/completions`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            model: modelId,
+            messages: buildOpenAiMessages(systemPrompt, history),
+            max_tokens: effort === "ultra_low" ? 2048 : 8192,
+            stream: true,
+          }),
+          signal: ctrl.signal,
+        });
+        if (!resp.ok || !resp.body) {
+          const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
+          throw new Error(`${provider.name} API error (${resp.status}): ${errText.slice(0, 300)}`);
+        }
+        const splitter = new InlineThinkSplitter();
+        await consumeSseStream(resp.body, (dataLine) => {
+          if (dataLine === "[DONE]") return;
+          let ev: Record<string, unknown>;
+          try {
+            ev = JSON.parse(dataLine) as Record<string, unknown>;
+          } catch {
+            return;
+          }
+          const errObj = ev.error as { message?: string } | undefined;
+          if (errObj?.message) {
+            throw new Error(errObj.message);
+          }
+          const usage = ev.usage as { prompt_tokens?: number; completion_tokens?: number } | undefined;
+          if (usage?.prompt_tokens) finalUsage.input_tokens = usage.prompt_tokens;
+          if (usage?.completion_tokens) finalUsage.output_tokens = usage.completion_tokens;
+
+          const choices = ev.choices as
+            | Array<{
+                delta?: {
+                  content?: string | null;
+                  reasoning_content?: string | null;
+                  reasoning?: string | null;
+                };
+              }>
+            | undefined;
+          const delta = choices?.[0]?.delta;
+          if (!delta) return;
+
+          const reasonChunk =
+            typeof delta.reasoning_content === "string"
+              ? delta.reasoning_content
+              : typeof delta.reasoning === "string"
+                ? delta.reasoning
+                : "";
+          if (reasonChunk) {
+            fullThinking += reasonChunk;
+            onEvent({ streamId, threadId, type: "thinking_delta", delta: reasonChunk });
+          }
+
+          if (typeof delta.content === "string" && delta.content) {
+            for (const piece of splitter.push(delta.content)) {
+              if (piece.kind === "thinking") {
+                fullThinking += piece.text;
+                onEvent({ streamId, threadId, type: "thinking_delta", delta: piece.text });
+              } else {
+                fullText += piece.text;
+                onEvent({ streamId, threadId, type: "text_delta", delta: piece.text });
+              }
+            }
+          }
+        });
+        for (const piece of splitter.flush()) {
+          if (piece.kind === "thinking") {
+            fullThinking += piece.text;
+            onEvent({ streamId, threadId, type: "thinking_delta", delta: piece.text });
+          } else {
+            fullText += piece.text;
+            onEvent({ streamId, threadId, type: "text_delta", delta: piece.text });
+          }
+        }
+      }
+
+      onEvent({ streamId, threadId, type: "done", usage: finalUsage });
+      return { content: fullText, thinking: fullThinking, toolCalls: [], routedModel };
+    } catch (err) {
+      if (ctrl.signal.aborted) {
+        onEvent({ streamId, threadId, type: "done", usage: finalUsage });
+        return { content: fullText, thinking: fullThinking, toolCalls: [], routedModel };
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      onEvent({ streamId, threadId, type: "error", error: message });
+      throw err;
+    } finally {
+      this.controllers.delete(streamId);
+    }
+  }
+
   async askQuickQuestion(params: {
     settings: AppSettings;
     model: string;
@@ -292,6 +847,33 @@ export class XaLLApiClient {
     workspaceDir: string;
   }): Promise<{ answer: string; thinking?: string }> {
     const { settings, model, prompt, workspaceDir } = params;
+    const ext = this.resolveExternalProvider(settings, model);
+    if (ext) {
+      let answer = "";
+      let thinking = "";
+      const fakeStreamId = `side_${Date.now()}`;
+      const res = await this.streamConversation({
+        streamId: fakeStreamId,
+        threadId: fakeStreamId,
+        settings,
+        model: `ext:${ext.provider.id}:${ext.modelId}`,
+        effort: "low",
+        megaThink: false,
+        history: [
+          {
+            id: "side_u1",
+            role: "user",
+            content: `Workspace: '${workspaceDir}'. Answer concisely and directly.\n\n${prompt}`,
+            createdAt: Date.now(),
+          },
+        ],
+        onEvent: () => {},
+      });
+      answer = res.content.trim();
+      thinking = res.thinking.trim();
+      return { answer: answer || "(empty response)", thinking: thinking || undefined };
+    }
+
     const base = settings.apiUrl.replace(/\/+$/, "");
     const key = readApiKey(settings.keyPath);
     if (!key) {

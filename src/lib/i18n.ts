@@ -249,6 +249,31 @@ export interface UiStrings {
   defaultModelLabel: string;
   defaultEffortLabel: string;
   saveApiSettings: string;
+  externalApisHeading: string;
+  externalApisHint: string;
+  externalApisEmpty: string;
+  externalPresetsLabel: string;
+  externalAddTitle: string;
+  externalEditTitle: string;
+  externalNameLabel: string;
+  externalProtocolLabel: string;
+  externalBaseUrlLabel: string;
+  externalApiKeyLabel: string;
+  externalApiKeySavedHint: (hint: string) => string;
+  externalModelsLabel: string;
+  externalModelsHint: string;
+  externalTestBtn: string;
+  externalTestingBtn: string;
+  externalTestOk: (ms: number, count: number) => string;
+  externalSaveBtn: string;
+  externalCancelBtn: string;
+  externalEditBtn: string;
+  externalModelsCount: (n: number) => string;
+  externalKeyStored: string;
+  externalNoKey: string;
+  externalUseFetchedModels: string;
+  externalProtocolNames: Record<"openai-compatible" | "anthropic" | "gemini", string>;
+  externalProtocolDescs: Record<"openai-compatible" | "anthropic" | "gemini", string>;
   closeBtn: string;
   mcpConfigPrefix: string;
   reloadAll: string;
@@ -587,7 +612,7 @@ const RU: UiStrings = {
 
   settingsTitle: "Настройки XaLL Desktop",
   tabAppearance: "Внешний вид",
-  tabApi: "XaLL API",
+  tabApi: "API и провайдеры",
   tabMcp: "Локальный MCP",
   tabQuick: "Quick Entry (Niri)",
   languageHeading: "Язык интерфейса",
@@ -616,7 +641,41 @@ const RU: UiStrings = {
   apiKeyPathLabel: "Файл локального ключа API (читается только в main-процессе Electron)",
   defaultModelLabel: "Модель по умолчанию",
   defaultEffortLabel: "Уровень Effort по умолчанию",
-  saveApiSettings: "Сохранить настройки API",
+  saveApiSettings: "Сохранить настройки XaLL API",
+  externalApisHeading: "Сторонние API-провайдеры",
+  externalApisHint:
+    "Добавляйте OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq или любой OpenAI-совместимый шлюз. Ключи хранятся локально в main-процессе (права 0600) и работают сразу в Чате и Коде.",
+  externalApisEmpty: "Сторонние провайдеры пока не добавлены. Выберите пресет ниже или заполните форму вручную.",
+  externalPresetsLabel: "Быстрый пресет:",
+  externalAddTitle: "Добавить сторонний API",
+  externalEditTitle: "Редактировать провайдера",
+  externalNameLabel: "Название провайдера",
+  externalProtocolLabel: "Протокол API",
+  externalBaseUrlLabel: "Base URL",
+  externalApiKeyLabel: "API-ключ",
+  externalApiKeySavedHint: (hint) => `Ключ сохранён (${hint}). Оставьте поле пустым, чтобы не менять его.`,
+  externalModelsLabel: "Модели (через запятую или с новой строки)",
+  externalModelsHint: "Нажмите «Проверить и загрузить модели» или укажите ID моделей вручную.",
+  externalTestBtn: "Проверить и загрузить модели",
+  externalTestingBtn: "Проверка...",
+  externalTestOk: (ms, count) => `Подключено (${ms} мс) · найдено моделей: ${count}`,
+  externalSaveBtn: "Сохранить провайдера",
+  externalCancelBtn: "Отмена",
+  externalEditBtn: "Изменить",
+  externalModelsCount: (n) => `${n} ${n === 1 ? "модель" : n >= 2 && n <= 4 ? "модели" : "моделей"}`,
+  externalKeyStored: "Ключ сохранён",
+  externalNoKey: "Без ключа",
+  externalUseFetchedModels: "Найдено на сервере (клик — добавить/убрать):",
+  externalProtocolNames: {
+    "openai-compatible": "OpenAI-compatible",
+    anthropic: "Anthropic Messages",
+    gemini: "Google Gemini",
+  },
+  externalProtocolDescs: {
+    "openai-compatible": "OpenAI, OpenRouter, DeepSeek, Groq, xAI, LM Studio, vLLM",
+    anthropic: "Anthropic (/v1/messages) и совместимые шлюзы",
+    gemini: "Google AI Studio / Gemini API (v1beta)",
+  },
   closeBtn: "Закрыть",
   mcpConfigPrefix: "Конфиг:",
   reloadAll: "Перезагрузить все",
@@ -930,7 +989,7 @@ const EN: UiStrings = {
 
   settingsTitle: "XaLL Desktop Settings",
   tabAppearance: "Appearance",
-  tabApi: "XaLL API",
+  tabApi: "API & Providers",
   tabMcp: "Local MCP",
   tabQuick: "Quick Entry (Niri)",
   languageHeading: "Interface language",
@@ -959,7 +1018,41 @@ const EN: UiStrings = {
   apiKeyPathLabel: "Local API Key File (read in Electron main process only)",
   defaultModelLabel: "Default Model",
   defaultEffortLabel: "Default Effort",
-  saveApiSettings: "Save API settings",
+  saveApiSettings: "Save XaLL API settings",
+  externalApisHeading: "Third-Party API Providers",
+  externalApisHint:
+    "Connect OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Groq, or any OpenAI-compatible gateway. Keys stay in the Electron main process (mode 0600) and appear in both Chat and Code.",
+  externalApisEmpty: "No third-party providers configured yet. Pick a preset below or enter a custom endpoint.",
+  externalPresetsLabel: "Quick preset:",
+  externalAddTitle: "Add third-party API",
+  externalEditTitle: "Edit provider",
+  externalNameLabel: "Provider name",
+  externalProtocolLabel: "API Protocol",
+  externalBaseUrlLabel: "Base URL",
+  externalApiKeyLabel: "API Key",
+  externalApiKeySavedHint: (hint) => `Key stored (${hint}). Leave blank to keep the existing key.`,
+  externalModelsLabel: "Models (comma or newline separated)",
+  externalModelsHint: "Click 'Test & fetch models' or enter model IDs manually.",
+  externalTestBtn: "Test & fetch models",
+  externalTestingBtn: "Testing...",
+  externalTestOk: (ms, count) => `Connected (${ms} ms) · ${count} models discovered`,
+  externalSaveBtn: "Save provider",
+  externalCancelBtn: "Cancel",
+  externalEditBtn: "Edit",
+  externalModelsCount: (n) => `${n} ${n === 1 ? "model" : "models"}`,
+  externalKeyStored: "Key stored",
+  externalNoKey: "No key",
+  externalUseFetchedModels: "Discovered models (click to toggle):",
+  externalProtocolNames: {
+    "openai-compatible": "OpenAI-compatible",
+    anthropic: "Anthropic Messages",
+    gemini: "Google Gemini",
+  },
+  externalProtocolDescs: {
+    "openai-compatible": "OpenAI, OpenRouter, DeepSeek, Groq, xAI, LM Studio, vLLM",
+    anthropic: "Anthropic (/v1/messages) & compatible gateways",
+    gemini: "Google AI Studio / Gemini API (v1beta)",
+  },
   closeBtn: "Close",
   mcpConfigPrefix: "Config:",
   reloadAll: "Reload all",

@@ -1,4 +1,5 @@
 import { removeArtifactFromMessageContent } from "./artifacts";
+import { maskApiKey, normalizeBaseUrl, slugifyProviderId } from "./externalProviders";
 import type {
   ApiHealth,
   AppSettings,
@@ -8,6 +9,7 @@ import type {
   CodeGitState,
   CodeRunEvent,
   CodeSession,
+  ExternalApiProvider,
   McpServerStatus,
   Project,
   ShellTaskEvent,
@@ -122,6 +124,20 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     language: "ru",
     skillsRegistryRepo: "mibuchik/xall-skills",
     skillsRegistryBranch: "main",
+    externalProviders: [
+      {
+        id: "ext_openrouter",
+        name: "OpenRouter",
+        protocol: "openai-compatible",
+        baseUrl: "https://openrouter.ai/api/v1",
+        models: ["openai/gpt-4.1", "google/gemini-2.5-pro", "deepseek/deepseek-r1"],
+        enabled: true,
+        hasKey: true,
+        keyHint: "sk-o…9f2a",
+        createdAt: now - 86_400_000,
+        updatedAt: now - 3600_000,
+      },
+    ],
   };
 
   let projects: Project[] = [
@@ -664,6 +680,51 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     async saveSettings(patch) {
       settings = { ...settings, ...patch };
       return settings;
+    },
+    async listExternalProviders() {
+      return [...(settings.externalProviders || [])];
+    },
+    async saveExternalProvider(input) {
+      const prev = settings.externalProviders || [];
+      const existing = input.id ? prev.find((p) => p.id === input.id) : undefined;
+      const id = existing ? existing.id : slugifyProviderId(input.name, new Set(prev.map((p) => p.id)));
+      const nowTs = Date.now();
+      const hasKey = input.clearApiKey ? false : Boolean(input.apiKey?.trim() || existing?.hasKey);
+      const keyHint = input.clearApiKey
+        ? undefined
+        : input.apiKey?.trim()
+          ? maskApiKey(input.apiKey)
+          : existing?.keyHint;
+      const record: ExternalApiProvider = {
+        id,
+        name: input.name.trim() || "Custom API",
+        protocol: input.protocol,
+        baseUrl: normalizeBaseUrl(input.baseUrl, input.protocol),
+        models: Array.from(new Set(input.models.map((m) => m.trim()).filter(Boolean))),
+        enabled: input.enabled ?? existing?.enabled ?? true,
+        hasKey,
+        keyHint,
+        createdAt: existing?.createdAt ?? nowTs,
+        updatedAt: nowTs,
+      };
+      const next = existing ? prev.map((p) => (p.id === id ? record : p)) : [...prev, record];
+      settings = { ...settings, externalProviders: next };
+      return [...next];
+    },
+    async deleteExternalProvider(providerId) {
+      const next = (settings.externalProviders || []).filter((p) => p.id !== providerId);
+      settings = { ...settings, externalProviders: next };
+      return [...next];
+    },
+    async testExternalProvider(input) {
+      await new Promise((r) => setTimeout(r, 250));
+      const models =
+        input.protocol === "anthropic"
+          ? ["claude-sonnet-4-20250514", "claude-3-7-sonnet-20250219"]
+          : input.protocol === "gemini"
+            ? ["gemini-2.5-pro", "gemini-2.5-flash"]
+            : ["gpt-4.1", "gpt-4.1-mini", "o4-mini"];
+      return { ok: true, latencyMs: 142, models };
     },
     async createThread(opts) {
       const t: ChatThread = {

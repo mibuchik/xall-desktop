@@ -14,6 +14,10 @@ const bridge: XaLLDesktopBridge = {
   getInitialState: () => ipcRenderer.invoke("app:get-initial-state"),
   getApiHealth: () => ipcRenderer.invoke("app:get-api-health"),
   saveSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke("app:save-settings", patch),
+  listExternalProviders: () => ipcRenderer.invoke("providers:list"),
+  saveExternalProvider: (input) => ipcRenderer.invoke("providers:save", input),
+  deleteExternalProvider: (providerId: string) => ipcRenderer.invoke("providers:delete", providerId),
+  testExternalProvider: (input) => ipcRenderer.invoke("providers:test", input),
 
   createThread: (opts) => ipcRenderer.invoke("thread:create", opts),
   updateThread: (threadId, patch) => ipcRenderer.invoke("thread:update", threadId, patch),
