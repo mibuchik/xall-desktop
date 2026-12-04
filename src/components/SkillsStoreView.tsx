@@ -25,6 +25,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UiStrings } from "../lib/i18n";
 import { renderMarkdownToRawHtml, safeSetHTML } from "../lib/sanitize";
+import { selectFeaturedStoreSkill } from "../lib/storeCatalog";
 import type {
   AppLanguage,
   SkillEntry,
@@ -221,7 +222,7 @@ export function SkillsStoreView({
   const categoryById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
 
   const featuredSkill = useMemo(
-    () => allSkills.find((s) => s.featured || s.id === "skill-router") || null,
+    () => selectFeaturedStoreSkill(allSkills),
     [allSkills],
   );
 

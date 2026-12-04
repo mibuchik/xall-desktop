@@ -17,9 +17,13 @@ const SKILL_ID_RE = /^[a-z0-9][a-z0-9-_]*$/;
 
 export type BinaryFetcher = (url: string) => Promise<{ ok: boolean; status: number; bytes: Uint8Array }>;
 
-async function defaultBinaryFetcher(url: string): Promise<{ ok: boolean; status: number; bytes: Uint8Array }> {
+async function defaultBinaryFetcher(
+  url: string,
+  noCache = false,
+): Promise<{ ok: boolean; status: number; bytes: Uint8Array }> {
   const resp = await fetch(url, {
     headers: { Accept: "application/octet-stream, application/json, text/plain" },
+    cache: noCache ? "no-store" : "default",
     signal: AbortSignal.timeout(15_000),
   });
   const buf = new Uint8Array(await resp.arrayBuffer());
@@ -111,9 +115,11 @@ export class SkillStoreClient {
       return cached.data;
     }
 
-    const fetcher = params.fetcher || defaultBinaryFetcher;
-    const url = buildRawGithubUrl(repo, branch, "marketplace.json");
-    const res = await fetcher(url);
+    const baseUrl = buildRawGithubUrl(repo, branch, "marketplace.json");
+    const url = params.force ? `${baseUrl}?t=${Date.now()}` : baseUrl;
+    const res = params.fetcher
+      ? await params.fetcher(url)
+      : await defaultBinaryFetcher(url, Boolean(params.force));
     if (!res.ok) {
       throw new Error(`Failed to fetch skills registry (${res.status}) from ${repo}@${branch}`);
     }

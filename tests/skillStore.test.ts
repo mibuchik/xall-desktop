@@ -12,6 +12,7 @@ import {
   validateSkillId,
   type BinaryFetcher,
 } from "../electron/skillStore";
+import { selectFeaturedStoreSkill } from "../src/lib/storeCatalog";
 import type { StoreSkillItem } from "../src/lib/types";
 
 const tmpDirs: string[] = [];
@@ -134,5 +135,63 @@ describe("skillStore security & installation", () => {
     });
     expect(rmRes.ok).toBe(true);
     expect(listInstalledSkills(undefined, globalRoot)).toHaveLength(0);
+  });
+
+  it("always selects skill-router as recommended spotlight skill even if another featured skill precedes it", () => {
+    const otherFeatured: StoreSkillItem = {
+      id: "anti-slop-web-craft",
+      name: "anti-slop-web-craft",
+      description: "Studio web craft",
+      category: "frontend-ui",
+      tags: ["web-design"],
+      version: "1.0.0",
+      featured: true,
+      path: "skills/anti-slop-web-craft",
+      totalBytes: 1024,
+      files: [{ path: "SKILL.md", sha256: "a".repeat(64), bytes: 1024 }],
+    };
+    const routerSkill: StoreSkillItem = {
+      id: "skill-router",
+      name: "skill-router",
+      description: "Master skill dispatcher",
+      category: "ai-agents",
+      tags: ["router", "recommended"],
+      version: "1.0.0",
+      featured: true,
+      path: "skills/skill-router",
+      totalBytes: 2048,
+      files: [{ path: "SKILL.md", sha256: "b".repeat(64), bytes: 2048 }],
+    };
+
+    expect(selectFeaturedStoreSkill([otherFeatured, routerSkill])?.id).toBe("skill-router");
+    expect(selectFeaturedStoreSkill([otherFeatured])?.id).toBe("anti-slop-web-craft");
+    expect(selectFeaturedStoreSkill([{ ...otherFeatured, featured: false }])).toBeNull();
+  });
+
+  it("appends cache-busting query parameter when force-refreshing marketplace.json", async () => {
+    const requestedUrls: string[] = [];
+    const manifestJson = JSON.stringify({
+      schemaVersion: 1,
+      name: "XaLL Skills Marketplace",
+      repo: "mibuchik/xall-skills",
+      branch: "main",
+      updatedAt: "2026-12-04T00:00:00Z",
+      categories: [],
+      skills: [],
+    });
+    const fetcher: BinaryFetcher = async (url) => {
+      requestedUrls.push(url);
+      return { ok: true, status: 200, bytes: new Uint8Array(Buffer.from(manifestJson, "utf-8")) };
+    };
+
+    const client = new SkillStoreClient();
+    await client.fetchMarketplace({ repo: "mibuchik/xall-skills", branch: "main", fetcher });
+    await client.fetchMarketplace({ repo: "mibuchik/xall-skills", branch: "main", force: true, fetcher });
+
+    expect(requestedUrls).toHaveLength(2);
+    expect(requestedUrls[0]).toBe("https://raw.githubusercontent.com/mibuchik/xall-skills/main/marketplace.json");
+    expect(requestedUrls[1]).toMatch(
+      /^https:\/\/raw\.githubusercontent\.com\/mibuchik\/xall-skills\/main\/marketplace\.json\?t=\d+$/,
+    );
   });
 });
