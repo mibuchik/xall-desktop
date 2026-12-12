@@ -2,10 +2,19 @@
   "name": "xall-desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "XaLL Desktop — native Linux/Wayland AI workspace for XaLLmi LeM & XaLLbi IoN (Chat, Artifacts, Projects, Code, Local MCP, Quick Entry)",
+  "description": "Native Linux/Wayland AI workspace for XaLLmi LeM, XaLLmi HoM, XaLLbi IoN, and XaLLbi CoM, with Chat, Artifacts, Projects, Code, local MCP, and Quick Entry",
+  "license": "AGPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mibuchik/xall-desktop.git"
+  },
+  "homepage": "https://github.com/mibuchik/xall-desktop#readme",
+  "bugs": {
+    "url": "https://github.com/mibuchik/xall-desktop/issues"
+  },
   "main": "dist-electron/main.cjs",
   "scripts": {
-    "build:electron": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist-electron --out-extension:.js=.cjs",
+    "build:electron": "esbuild electron/main.ts electron/preload.ts electron/preloadQuick.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist-electron --out-extension:.js=.cjs",
     "build:renderer": "vite build",
     "build": "bun run build:electron && bun run build:renderer",
     "typecheck": "tsc --noEmit",

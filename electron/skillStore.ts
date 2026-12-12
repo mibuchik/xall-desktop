@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { canonicalWorkspace, containedPath, lstatIfPresent } from "./workspacePolicy";
 import type {
   SkillInstallScope,
   StoreMarketplaceManifest,
@@ -66,12 +67,19 @@ export function resolveSafeSubpath(rootDir: string, relPath: string): string {
   if (normalized === "." || normalized === ".." || normalized.startsWith("../")) {
     throw new Error(`Path traversal rejected: '${relPath}'`);
   }
-  const rootAbs = path.resolve(rootDir);
-  const fullAbs = path.resolve(rootAbs, normalized);
-  if (fullAbs !== rootAbs && !fullAbs.startsWith(rootAbs + path.sep)) {
-    throw new Error(`Path escapes target root: '${relPath}'`);
+  return path.resolve(rootDir, normalized);
+}
+
+function getSkillRoot(scope: SkillInstallScope, workspaceDir?: string, globalSkillsDir?: string) {
+  if (scope === "repo") {
+    if (!workspaceDir) throw new Error("Select a workspace folder first");
+    return { root: path.resolve(workspaceDir), relative: path.join(".agents", "skills") };
   }
-  return fullAbs;
+  if (scope !== "global") throw new Error("Invalid skill install scope");
+  const destination = path.resolve(globalSkillsDir || path.join(os.homedir(), ".agents", "skills"));
+  const root = canonicalWorkspace(os.homedir());
+  if (!globalSkillsDir) return { root, relative: path.join(".agents", "skills") };
+  return { root: canonicalWorkspace(path.dirname(destination)), relative: path.basename(destination) };
 }
 
 export function resolveInstallBaseDir(
@@ -79,13 +87,26 @@ export function resolveInstallBaseDir(
   workspaceDir?: string,
   globalSkillsDir?: string,
 ): string {
-  if (scope === "repo") {
-    if (!workspaceDir || !fs.existsSync(workspaceDir)) {
-      throw new Error("Active repository folder is required for workspace-scoped skill install.");
+  const { root, relative } = getSkillRoot(scope, workspaceDir, globalSkillsDir);
+  return containedPath(root, relative, { type: "directory", allowMissing: true });
+}
+
+function validateInstalledSkill(baseDir: string, skillId: string): string | undefined {
+  const target = containedPath(baseDir, skillId, { type: "directory", allowMissing: true });
+  if (!lstatIfPresent(target)) return undefined;
+  containedPath(baseDir, path.join(skillId, "SKILL.md"), { type: "file" });
+  function checkTree(directory: string): void {
+    for (const entry of fs.readdirSync(directory)) {
+      const fullPath = path.join(directory, entry);
+      if (fs.lstatSync(fullPath).isDirectory()) {
+        checkTree(containedPath(baseDir, fullPath, { type: "directory" }));
+      } else {
+        containedPath(baseDir, fullPath, { type: "file" });
+      }
     }
-    return path.join(path.resolve(workspaceDir), ".agents", "skills");
   }
-  return path.resolve(globalSkillsDir || path.join(os.homedir(), ".agents", "skills"));
+  checkTree(target);
+  return target;
 }
 
 function buildRawGithubUrl(repo: string, branch: string, relPath: string): string {
@@ -179,11 +200,13 @@ export class SkillStoreClient {
 
       const baseDir = resolveInstallBaseDir(params.scope, params.workspaceDir, params.globalSkillsDir);
       fs.mkdirSync(baseDir, { recursive: true });
-      const targetDir = resolveSafeSubpath(baseDir, skillId);
+      resolveInstallBaseDir(params.scope, params.workspaceDir, params.globalSkillsDir);
+      const targetDir = path.join(baseDir, skillId);
+      validateInstalledSkill(baseDir, skillId);
 
       // Stage all downloaded & SHA-256 verified files into an isolated sibling temp directory first
       const stagingDir = path.join(baseDir, `.tmp-${skillId}-${crypto.randomBytes(4).toString("hex")}`);
-      fs.mkdirSync(stagingDir, { recursive: true });
+      fs.mkdirSync(stagingDir, { mode: 0o700 });
 
       const fetcher = params.fetcher || defaultBinaryFetcher;
       try {
@@ -200,8 +223,11 @@ export class SkillStoreClient {
               throw new Error(`Integrity mismatch (SHA-256) for ${skillId}/${f.path}`);
             }
           }
+          resolveInstallBaseDir(params.scope, params.workspaceDir, params.globalSkillsDir);
+          containedPath(baseDir, stagingDir, { type: "directory" });
+          containedPath(stagingDir, destPath, { type: "file", allowMissing: true });
           fs.mkdirSync(path.dirname(destPath), { recursive: true });
-          fs.writeFileSync(destPath, res.bytes);
+          fs.writeFileSync(destPath, res.bytes, { flag: "wx", mode: 0o600 });
         }
 
         // Write installation metadata for version & update tracking
@@ -216,17 +242,30 @@ export class SkillStoreClient {
         fs.writeFileSync(
           path.join(stagingDir, ".xall-store.json"),
           JSON.stringify(meta, null, 2),
-          { encoding: "utf-8", mode: 0o600 },
+          { encoding: "utf-8", mode: 0o600, flag: "wx" },
         );
 
-        // Atomic replace of existing directory (if symlink or directory exists)
-        if (fs.existsSync(targetDir)) {
-          fs.rmSync(targetDir, { recursive: true, force: true });
+        resolveInstallBaseDir(params.scope, params.workspaceDir, params.globalSkillsDir);
+        validateInstalledSkill(baseDir, path.basename(stagingDir));
+        const existing = validateInstalledSkill(baseDir, skillId);
+        const backup = `${stagingDir}-previous`;
+        if (existing) fs.renameSync(existing, backup);
+        try {
+          fs.renameSync(stagingDir, targetDir);
+        } catch (error) {
+          if (existing) fs.renameSync(backup, existing);
+          throw error;
         }
-        fs.renameSync(stagingDir, targetDir);
+        if (existing) fs.rmSync(backup, { recursive: true });
         return { ok: true, installedDir: targetDir };
       } catch (err) {
-        fs.rmSync(stagingDir, { recursive: true, force: true });
+        try {
+          resolveInstallBaseDir(params.scope, params.workspaceDir, params.globalSkillsDir);
+          const safeStage = containedPath(baseDir, stagingDir, { type: "directory" });
+          fs.rmSync(safeStage, { recursive: true, force: true });
+        } catch {
+          // Never clean up through a changed directory or symlink.
+        }
         throw err;
       }
     } catch (err) {
@@ -243,11 +282,9 @@ export class SkillStoreClient {
     try {
       const skillId = validateSkillId(params.skillId);
       const baseDir = resolveInstallBaseDir(params.scope, params.workspaceDir, params.globalSkillsDir);
-      const targetDir = resolveSafeSubpath(baseDir, skillId);
-      if (!fs.existsSync(targetDir)) {
-        return { ok: true };
-      }
-      fs.rmSync(targetDir, { recursive: true, force: true });
+      if (!lstatIfPresent(baseDir)) return { ok: true };
+      const targetDir = validateInstalledSkill(baseDir, skillId);
+      if (targetDir) fs.rmSync(targetDir, { recursive: true });
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };

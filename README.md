@@ -8,46 +8,59 @@
 
 # XaLL Desktop
 
-Native Linux and Wayland desktop client for local XaLL models (`XaLLmi LeM` and `XaLLbi IoN`). It connects to a local `xall-api` gateway over `/v1/messages` and pairs streaming reasoning chat with live sandboxed artifacts, reusable project workspaces, a local code runner, stdio MCP servers, and a floating quick-entry bar.
+XaLL Desktop is a native Linux and Wayland client for streaming chat, artifact previews, project context, and coding with the local `xall` CLI.
 
-## What is included
+## Models and providers
 
-Chats stream live thinking traces (`<think>`) alongside final markdown responses, with per-thread controls for model selection (`xallmi-lem`, `xallbi-ion`, `xall-auto`), seven reasoning effort levels (`ultra_low` through `over_ultra`), MegaThink toggling, and file or image attachments. API keys stay inside the Electron main process and are never exposed to renderer code.
+The app supports four XaLL model profiles through the local `xall-api` gateway. Find the model cards and weights on [Xall-AI on Hugging Face](https://huggingface.co/Xall-AI).
 
-A split-pane artifact drawer automatically captures `<xall-artifact>` blocks as well as substantial HTML, SVG, Mermaid, Markdown, and code blocks. HTML, SVG, and offline Mermaid previews run inside a blob-backed iframe with `sandbox="allow-scripts"` and no `allow-same-origin`, enforcing a strict Content Security Policy that blocks network exfiltration. Each artifact tracks versions (`v1`, `v2`) and supports toggling between rendered preview and source, copying, or saving to disk.
+| Model | Gateway ID |
+| --- | --- |
+| XaLLmi LeM | `xallmi-lem` |
+| XaLLmi HoM | `xallmi-hom` |
+| XaLLbi IoN | `xallbi-ion` |
+| XaLLbi CoM | `xallbi-com` |
 
-Projects let you keep reusable system instructions and local text or code reference files grouped together. Assigning a thread to a project injects its instructions and knowledge files into every turn automatically.
+In **Settings → API**, you can also configure OpenAI, Anthropic, Gemini, or a custom OpenAI-compatible endpoint for Chat and Code. Code requires the local `xall` CLI. Which models you can run depends on the gateway or provider you've set up.
 
-The Code workspace opens any local directory, shows an interactive file tree alongside live `git status` and colorized `git diff`, and spawns the local `xall` CLI agent with streaming console output.
+## Features
 
-A built-in local stdio MCP host reads `~/.config/xall-desktop/mcp.json` using the standard `mcpServers` JSON format. Connected servers and local skills (`~/.agents/skills`) advertise their capabilities to the model automatically and execute multi-turn tool calls directly inside chat and code workspaces. Settings also includes an Appearance switcher with Warm Charcoal (default), Linear Graphite, Warm Paper (light), and System themes tuned for long reading sessions.
+- **Chat:** Streams reasoning and Markdown responses. Each thread has model and reasoning controls and supports file and image attachments.
+- **Artifacts:** Captures HTML, SVG, Mermaid, Markdown, and code. You can switch versions, view the source, copy it, or save it to a file. Mermaid previews render offline.
+- **Projects:** Attach reference files and reusable instructions to conversations.
+- **Code:** Open a folder to browse files, review Git changes or a folder snapshot, and stream the local coding agent. Code sessions retain their histories. Skills and local stdio MCP servers have separate management views; ordinary Chat does not execute MCP tools.
+- **Quick Entry:** Launch `xall-desktop --quick` for a floating prompt bar that hands off to a new chat. On Niri, add this binding to `~/.config/niri/config.kdl`:
 
-Running `xall-desktop --quick` opens a compact floating prompt bar that promotes your query straight into a new streaming conversation in the main window. On Niri, bind it in `~/.config/niri/config.kdl`:
-
-```kdl
-binds {
-    Alt+Space { spawn "xall-desktop" "--quick"; }
-}
-```
+  ```kdl
+  binds {
+      Alt+Space { spawn "xall-desktop" "--quick"; }
+  }
+  ```
 
 ## Setup and build
 
-Requires Bun (or Node 22+) and a running local `xall-api` gateway on `http://127.0.0.1:8787` with a key file at `~/.config/xall-api/personal.key`.
+Install Bun. For local XaLL chat, start `xall-api`; the default gateway is `http://127.0.0.1:8787` and the default key file is `~/.config/xall-api/personal.key`. For Code, install the `xall` CLI. You can set `XALL_BIN` if it is not installed at `~/.local/bin/xall`.
 
 ```bash
-bun install
+bun install --frozen-lockfile
 bun run typecheck
 bun run test
 bun run build
-bash scripts/install-desktop.sh
 ```
 
-Launch the desktop app from your application launcher or terminal:
-
-```bash
-xall-desktop
-```
+Run `bun run start`, or use `bash scripts/install-desktop.sh` to install the application launcher and run `xall-desktop`.
 
 ## Security model
 
-The Electron main process creates windows with `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, and `webviewTag: false`. Renderer navigation is restricted to the local bundle, external links open in the system browser only for `http:` or `https:` URLs, markdown HTML is sanitized through native `Element.prototype.setHTML()` with a DOMPurify fallback matching native defaults, and persisted chats and MCP configs are written with `0600` file permissions.
+- The main and Quick Entry windows use context isolation and Electron's renderer sandbox. Node integration and webviews are off. Privileged IPC requires the main window's top frame and exact app URL. Quick Entry can submit a prompt, close itself, and read its appearance and prompt defaults; it cannot read chat history, edit settings, or run commands. Browser permission requests are denied. The packaged windows cannot navigate to other files, and external HTTP(S) links from the main window open in the system browser.
+- Workspace actions use the active folder selected through the native picker or previously approved by the app. Reads require regular files whose real paths stay inside that folder. Restores and skill installation reject symlink paths. The app's Git commands disable repository hooks, fsmonitor, external diff and text conversion helpers, and configured clean and smudge filters. Git views fall back to snapshots when the selected folder does not contain its own supported Git metadata directory. The native project-file and artifact-save dialogs can open or save files outside the active workspace.
+- Shell commands need native confirmation each time. The Code agent needs approval for each workspace per main-window session. MCP servers do not start automatically; saving or reloading a server requires approval before launch. Approved commands, MCP servers, and the Code CLI run with your local user permissions. The workspace and Electron renderer checks do not sandbox those processes.
+- Main-process API requests require HTTPS except for explicit `localhost`, `127.0.0.1`, and `[::1]` HTTP endpoints. They do not follow redirects. Stored external keys are bound to a provider, protocol, and origin. The first use of an older unbound key asks for approval. Changing origin or protocol requires a new key or clearing the saved key. A non-default gateway key file and destination must also be approved. Code receives only the selected external provider key in its child-process environment; the separately installed CLI and its provider libraries handle their own network requests. Use Code only with workspaces and CLI configurations you trust.
+- HTML, SVG, and Mermaid previews run in an opaque-origin iframe with `sandbox="allow-scripts"`. A content security policy precedes artifact markup and blocks network connections, external resources, and nested frames. Electron blocks subframe document navigation other than the app's initial registered preview URL. Use **Source** to inspect an artifact without running its scripts.
+- External keys use Electron safe storage when it has an OS keyring, or a local file restricted to the user otherwise. Treat approved providers as trust boundaries: they receive the chat, project, or Code context sent to their models.
+
+See [SECURITY.md](SECURITY.md) for private reporting instructions.
+
+## License
+
+The desktop application is licensed under the [GNU Affero General Public License, version 3 or later](LICENSE) (`AGPL-3.0-or-later`). The XaLL model weights are licensed separately under Apache 2.0; see the respective model cards.

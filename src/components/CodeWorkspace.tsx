@@ -39,6 +39,7 @@ import {
 } from "../lib/slashCommands";
 import type {
   AppLanguage,
+  AppSettings,
   CodeFileNode,
   CodeGitState,
   CodeRunRecord,
@@ -68,6 +69,7 @@ interface CodeWorkspaceProps {
   bridge: XaLLDesktopBridge;
   session: CodeSession;
   initialDir: string;
+  workspaceError?: string;
   recentDirs: string[];
   mcpServers: McpServerStatus[];
   externalProviders?: ExternalApiProvider[];
@@ -82,14 +84,16 @@ interface CodeWorkspaceProps {
   onOpenSettings: () => void;
   onOpenMcpSettings: () => void;
   onOpenStore: () => void;
-  onWorkspaceDirChanged: (dir: string) => void;
+  onWorkspaceDirChanged: (settings: AppSettings) => void;
 }
 
 type AgentRunRecord = CodeRunRecord;
 
 const CODE_MODELS: Array<SelectOption<string>> = [
-  { value: "xall-turbo/xallmi-lem:latest", label: "XaLLmi LeM (9B)", description: "xall-turbo · быстрый агент" },
-  { value: "xall-turbo/xallbi-ion:latest", label: "XaLLbi IoN (35B)", description: "xall-turbo · глубокий анализ" },
+  { value: "xall-turbo/xallmi-lem:latest", label: "XaLLmi LeM (9B Full)", description: "32K · полная точность" },
+  { value: "xall-turbo/xallmi-hom:latest", label: "XaLLmi HoM (9B Compact)", description: "256K · 4.4 ГБ" },
+  { value: "xall-turbo/xallbi-ion:latest", label: "XaLLbi IoN (Full)", description: "16K · полные 4-бит" },
+  { value: "xall-turbo/xallbi-com:latest", label: "XaLLbi CoM (Compact)", description: "512K · 18.5 ГБ" },
 ];
 
 function shortDirName(p: string): string {
@@ -401,6 +405,7 @@ export function CodeWorkspace({
   bridge,
   session,
   initialDir,
+  workspaceError,
   recentDirs,
   mcpServers,
   externalProviders = [],
@@ -464,6 +469,8 @@ export function CodeWorkspace({
     urlParams.get("codeRunDemo") === "1" ? ["electron/apiClient.ts"] : [],
   );
   const [continueSession, setContinueSession] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const reportError = (error: unknown) => setActionError(error instanceof Error ? error.message : String(error));
 
   const runs = session.runs;
   const modelSpec = session.modelSpec;
@@ -476,9 +483,9 @@ export function CodeWorkspace({
   );
 
   useEffect(() => {
-    setDir(session.workspaceDir || initialDir);
+    setDir(initialDir);
     setAttachedFiles(urlParams.get("codeRunDemo") === "1" ? ["electron/apiClient.ts"] : []);
-  }, [session.id, session.workspaceDir, initialDir, urlParams]);
+  }, [session.id, initialDir, urlParams]);
 
   const setModelSpec = useCallback(
     (next: string | ((cur: string) => string)) => {
@@ -608,7 +615,7 @@ export function CodeWorkspace({
       setTree([]);
       setGitState(null);
       setSideQuestions([]);
-      setArtifacts([]);
+      setArtifacts(await bridge.listWorkspaceArtifacts(""));
       const nextSkills = await bridge.listSkills(undefined);
       setSkills(nextSkills);
       return;
@@ -651,7 +658,7 @@ export function CodeWorkspace({
   }, [prompt]);
 
   useEffect(() => {
-    void loadWorkspace(dir);
+    void loadWorkspace(dir).catch(reportError);
   }, [dir]);
 
   useEffect(() => {
@@ -689,7 +696,7 @@ export function CodeWorkspace({
       );
 
       if (ev.type === "exit" || ev.type === "error") {
-        void loadWorkspace(dir);
+        void loadWorkspace(dir).catch(reportError);
       }
     });
   }, [bridge, dir]);
@@ -721,21 +728,29 @@ export function CodeWorkspace({
         }),
       );
       if (ev.type === "exit") {
-        void loadWorkspace(dir);
+        void loadWorkspace(dir).catch(reportError);
       }
     });
   }, [bridge, dir]);
 
-  const switchDir = (nextDir: string) => {
-    setDir(nextDir);
-    setAttachedFiles([]);
-    onWorkspaceDirChanged(nextDir);
+  const switchDir = async (nextDir: string) => {
+    try {
+      const next = await bridge.activateWorkspaceDir(nextDir);
+      setActionError("");
+      setDir(next.workspaceDir);
+      setAttachedFiles([]);
+      onWorkspaceDirChanged(next);
+    } catch (error) {
+      reportError(error);
+    }
   };
 
   const handlePickFolder = async () => {
-    const picked = await bridge.pickWorkspaceDir();
-    if (picked) {
-      switchDir(picked);
+    try {
+      const picked = await bridge.pickWorkspaceDir();
+      if (picked) await switchDir(picked);
+    } catch (error) {
+      reportError(error);
     }
   };
 
@@ -768,7 +783,8 @@ export function CodeWorkspace({
     const targetSessionId = session.id;
     const resumeXallSessionId = session.xallSessionId;
 
-    const { runId } = await bridge.runCodeAgent({
+    setActionError("");
+    const started = await bridge.runCodeAgent({
       dir,
       prompt: clean,
       modelSpec: usedModel,
@@ -778,7 +794,9 @@ export function CodeWorkspace({
       sessionId: resumeXallSessionId,
       continueSession: !resumeXallSessionId && usedContinue,
       worktree: usedWorktree,
-    });
+    }).catch((error: unknown) => { reportError(error); return null; });
+    if (!started) return;
+    const { runId } = started;
 
     onRegisterRunOwner(runId, targetSessionId);
 
@@ -840,14 +858,17 @@ export function CodeWorkspace({
   };
 
   const handleLaunchSubagent = async (subPrompt: string) => {
-    const { runId } = await bridge.runCodeAgent({
+    setActionError("");
+    const started = await bridge.runCodeAgent({
       dir,
       prompt: subPrompt,
       modelSpec,
       effort,
       megaThink: false,
       worktree: true,
-    });
+    }).catch((error: unknown) => { reportError(error); return null; });
+    if (!started) return;
+    const { runId } = started;
     setSubagents((prev) => [
       {
         id: runId,
@@ -871,7 +892,10 @@ export function CodeWorkspace({
   };
 
   const handleRunShell = async (command: string) => {
-    const { taskId } = await bridge.runShellCommand({ dir, command });
+    setActionError("");
+    const started = await bridge.runShellCommand({ dir, command }).catch((error: unknown) => { reportError(error); return null; });
+    const taskId = started?.taskId;
+    if (!taskId) return;
     setShellTasks((prev) => [
       {
         id: taskId,
@@ -913,7 +937,7 @@ export function CodeWorkspace({
   };
 
   const handleDeleteNote = async (id: string) => {
-    await bridge.deleteWorkspaceNote(id);
+    await bridge.deleteWorkspaceNote(id, dir || "__global__");
     setArtifacts((prev) => prev.filter((item) => item.id !== id));
   };
 
@@ -1083,14 +1107,19 @@ export function CodeWorkspace({
     }
     if (command === "model") {
       const low = args.toLowerCase();
-      if (low.includes("ion") || low.includes("35")) {
+      if (low.includes("com")) {
+        setModelSpec("xall-turbo/xallbi-com:latest");
+      } else if (low.includes("ion") || low.includes("35")) {
         setModelSpec("xall-turbo/xallbi-ion:latest");
+      } else if (low.includes("hom")) {
+        setModelSpec("xall-turbo/xallmi-hom:latest");
       } else if (low.includes("lem") || low.includes("9")) {
         setModelSpec("xall-turbo/xallmi-lem:latest");
       } else {
-        setModelSpec((cur) =>
-          cur === CODE_MODELS[0].value ? CODE_MODELS[1].value : CODE_MODELS[0].value,
-        );
+        setModelSpec((cur) => {
+          const idx = CODE_MODELS.findIndex((m) => m.value === cur);
+          return CODE_MODELS[(idx + 1) % CODE_MODELS.length].value;
+        });
       }
       return true;
     }
@@ -1197,14 +1226,15 @@ export function CodeWorkspace({
     <section className="view-pane" aria-label={t.codeTitle}>
       {/* Compact Workspace Bar */}
       <header className="code-topbar">
-        <div className="code-topbar-left">
+        {workspaceError || actionError ? <p role="alert" style={{ color: "var(--danger)", margin: "8px 16px" }}>{workspaceError || actionError}</p> : null}
+      <div className="code-topbar-left">
           {dir ? (
             <div className="code-repo-picker">
               <FolderOpen size={15} color="var(--accent)" />
               <SelectMenu
                 value={dir}
                 options={repoOptions}
-                onChange={switchDir}
+                onChange={(next) => void switchDir(next)}
                 ariaLabel={t.codeRecentRepos}
                 placement="down"
               />
@@ -1309,7 +1339,7 @@ export function CodeWorkspace({
                         key={rd}
                         type="button"
                         className="btn-secondary"
-                        onClick={() => switchDir(rd)}
+                        onClick={() => void switchDir(rd)}
                         title={rd}
                       >
                         {shortDirName(rd)}

@@ -10,7 +10,7 @@ import type {
   XaLLDesktopBridge,
 } from "../src/lib/types";
 
-const bridge: XaLLDesktopBridge = {
+const bridge: Omit<XaLLDesktopBridge, "promoteQuickPrompt" | "closeQuickWindow"> = {
   getInitialState: () => ipcRenderer.invoke("app:get-initial-state"),
   getApiHealth: () => ipcRenderer.invoke("app:get-api-health"),
   saveSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke("app:save-settings", patch),
@@ -58,9 +58,9 @@ const bridge: XaLLDesktopBridge = {
     ipcRenderer.on("quick:promote-to-main", listener);
     return () => ipcRenderer.removeListener("quick:promote-to-main", listener);
   },
-  promoteQuickPrompt: (payload) => ipcRenderer.invoke("quick:promote", payload),
-  closeQuickWindow: () => ipcRenderer.invoke("quick:close"),
 
+  createArtifactPreview: (html) => ipcRenderer.invoke("artifact:preview", html),
+  releaseArtifactPreview: (url) => ipcRenderer.invoke("artifact:release-preview", url),
   saveArtifactFile: (defaultName, content) => ipcRenderer.invoke("artifact:save-file", defaultName, content),
 
   listMcpServers: () => ipcRenderer.invoke("mcp:list"),
@@ -69,6 +69,7 @@ const bridge: XaLLDesktopBridge = {
   reloadMcpServers: () => ipcRenderer.invoke("mcp:reload"),
 
   pickWorkspaceDir: () => ipcRenderer.invoke("code:pick-dir"),
+  activateWorkspaceDir: (dir) => ipcRenderer.invoke("code:activate-dir", dir),
   getWorkspaceTree: (dir: string) => ipcRenderer.invoke("code:tree", dir),
   readWorkspaceFile: (filePath: string) => ipcRenderer.invoke("code:read-file", filePath),
   getWorkspaceGit: (dir: string) => ipcRenderer.invoke("code:git", dir),
@@ -92,7 +93,7 @@ const bridge: XaLLDesktopBridge = {
   },
   listWorkspaceArtifacts: (dir) => ipcRenderer.invoke("code:list-artifacts", dir),
   saveWorkspaceNote: (dir, title, content) => ipcRenderer.invoke("code:save-note", dir, title, content),
-  deleteWorkspaceNote: (id) => ipcRenderer.invoke("code:delete-note", id),
+  deleteWorkspaceNote: (id, dir) => ipcRenderer.invoke("code:delete-note", id, dir),
   listSideQuestions: (dir) => ipcRenderer.invoke("code:side-list", dir),
   askSideQuestion: (params) => ipcRenderer.invoke("code:side-ask", params),
   deleteSideQuestion: (id) => ipcRenderer.invoke("code:side-delete", id),

@@ -5,6 +5,13 @@ release/
 *.log
 .DS_Store
 .env
+.env.*
+!.env.example
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+/.claude/
+/docs/superpowers/
+/.workspace-security-test-*/
+/.provider-security-test-*/
+/.mcp-security-test-*/

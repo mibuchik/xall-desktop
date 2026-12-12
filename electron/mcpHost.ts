@@ -1,11 +1,27 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { codeAgentEnvironment } from "./codeRunner";
 import type { McpServerConfig, McpServerStatus, McpToolDef } from "../src/lib/types";
 import { defaultConfigDir } from "./store";
 
 interface McpConfigFile {
   mcpServers: Record<string, McpServerConfig>;
+}
+
+type ApproveLaunch = (name: string, config: McpServerConfig) => Promise<boolean>;
+
+function validatedConfig(value: McpServerConfig): McpServerConfig {
+  const { command, args, env, disabled } = value;
+  if (typeof command !== "string" || !command.trim() || command.length > 4096 || /[\x00-\x1f\x7f]/.test(command) ||
+      (args !== undefined && (!Array.isArray(args) || args.length > 128 || args.some((arg) =>
+        typeof arg !== "string" || arg.length > 4096 || /[\x00-\x1f\x7f]/.test(arg)))) ||
+      (env !== undefined && (!env || typeof env !== "object" || Array.isArray(env) || Object.entries(env).length > 128 ||
+        Object.entries(env).some(([name, entry]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || typeof entry !== "string" || entry.length > 8192 || entry.includes("\0")))) ||
+      (disabled !== undefined && typeof disabled !== "boolean")) {
+    throw new Error("Invalid MCP server configuration");
+  }
+  return { command, args: args ? [...args] : undefined, env: env ? { ...env } : undefined, disabled };
 }
 
 interface PendingRpc {
@@ -38,7 +54,7 @@ class StdioMcpConnection {
     }
     try {
       this.proc = spawn(this.config.command, this.config.args || [], {
-        env: { ...process.env, ...(this.config.env || {}) },
+        env: codeAgentEnvironment(process.cwd(), this.config.env),
         stdio: ["pipe", "pipe", "pipe"],
       });
 
@@ -84,7 +100,10 @@ class StdioMcpConnection {
       this.error = undefined;
     } catch (err) {
       this.connected = false;
-      this.error = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? err.message : String(err);
+      this.error = Object.values(this.config.env || {}).filter(Boolean).reduce(
+        (text, value) => text.replaceAll(value, "[redacted]"), message,
+      );
       this.close();
     }
   }
@@ -186,7 +205,8 @@ class StdioMcpConnection {
 
 export class McpHost {
   readonly configPath: string;
-  private configs: Record<string, McpServerConfig> = {};
+  private configs = new Map<string, McpServerConfig>();
+  private generation = 0;
   private conns = new Map<string, StdioMcpConnection>();
 
   constructor(configPath?: string) {
@@ -195,43 +215,51 @@ export class McpHost {
   }
 
   private loadConfig(): void {
-    if (!fs.existsSync(this.configPath)) {
-      this.configs = {};
-      return;
-    }
+    this.configs.clear();
     try {
+      if (!fs.lstatSync(this.configPath, { throwIfNoEntry: false })?.isFile()) return;
       const parsed = JSON.parse(fs.readFileSync(this.configPath, "utf-8")) as Partial<McpConfigFile>;
-      this.configs = parsed.mcpServers && typeof parsed.mcpServers === "object" ? parsed.mcpServers : {};
-    } catch {
-      this.configs = {};
-    }
+      for (const [name, value] of Object.entries(parsed.mcpServers || {})) {
+        if (!name.trim() || name.length > 128 || /[\x00-\x1f\x7f]/.test(name)) continue;
+        try { this.configs.set(name, validatedConfig(value)); } catch { /* Ignore malformed records. */ }
+      }
+    } catch { /* Unreadable MCP configuration. */ }
   }
 
   private saveConfig(): void {
     const dir = path.dirname(this.configPath);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = `${this.configPath}.tmp-${process.pid}-${Date.now()}`;
     fs.writeFileSync(
-      this.configPath,
-      JSON.stringify({ mcpServers: this.configs }, null, 2) + "\n",
-      { encoding: "utf-8", mode: 0o600 },
+      tmp,
+      JSON.stringify({ mcpServers: Object.fromEntries(this.configs) }, null, 2) + "\n",
+      { encoding: "utf-8", mode: 0o600, flag: "wx" },
     );
+    fs.renameSync(tmp, this.configPath);
   }
 
-  async reloadAll(): Promise<McpServerStatus[]> {
+  async reloadAll(approve?: ApproveLaunch): Promise<McpServerStatus[]> {
     this.shutdown();
+    const generation = this.generation;
     this.loadConfig();
-    await Promise.all(
-      Object.entries(this.configs).map(async ([name, cfg]) => {
-        const conn = new StdioMcpConnection(name, cfg);
-        this.conns.set(name, conn);
-        await conn.connect();
-      }),
-    );
+    for (const [name, cfg] of this.configs) {
+      if (!cfg.disabled && approve && await approve(name, cfg)) {
+        if (generation !== this.generation || this.configs.get(name) !== cfg) break;
+        await this.connect(name, cfg);
+      }
+      if (generation !== this.generation) break;
+    }
     return this.listStatus();
   }
 
+  private async connect(name: string, cfg: McpServerConfig): Promise<void> {
+    const conn = new StdioMcpConnection(name, cfg);
+    this.conns.set(name, conn);
+    await conn.connect();
+  }
+
   listStatus(): McpServerStatus[] {
-    return Object.entries(this.configs).map(([name, cfg]) => {
+    return [...this.configs].map(([name, cfg]) => {
       const conn = this.conns.get(name);
       if (conn) return conn.status();
       return {
@@ -245,22 +273,27 @@ export class McpHost {
     });
   }
 
-  async upsertServer(name: string, cfg: McpServerConfig): Promise<McpServerStatus[]> {
+  async upsertServer(name: string, cfg: McpServerConfig, approve?: ApproveLaunch): Promise<McpServerStatus[]> {
     const clean = name.trim();
-    if (!clean) throw new Error("Server name is required");
+    if (!clean || clean.length > 128 || /[\x00-\x1f\x7f]/.test(clean)) throw new Error("Invalid MCP server name");
+    const checked = validatedConfig(cfg);
+    const generation = this.generation;
+    if (!checked.disabled && (!approve || !await approve(clean, checked))) return this.listStatus();
+    if (generation !== this.generation) return this.listStatus();
+    this.generation++;
     this.conns.get(clean)?.close();
-    this.configs[clean] = cfg;
+    this.conns.delete(clean);
+    this.configs.set(clean, checked);
     this.saveConfig();
-    const conn = new StdioMcpConnection(clean, cfg);
-    this.conns.set(clean, conn);
-    await conn.connect();
+    if (!checked.disabled) await this.connect(clean, checked);
     return this.listStatus();
   }
 
   async removeServer(name: string): Promise<McpServerStatus[]> {
+    this.generation++;
     this.conns.get(name)?.close();
     this.conns.delete(name);
-    delete this.configs[name];
+    this.configs.delete(name);
     this.saveConfig();
     return this.listStatus();
   }
@@ -296,6 +329,7 @@ export class McpHost {
   }
 
   shutdown(): void {
+    this.generation++;
     for (const conn of this.conns.values()) {
       conn.close();
     }

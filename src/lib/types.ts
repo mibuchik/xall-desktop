@@ -411,12 +411,15 @@ export interface XaLLDesktopBridge {
   onQuickPromote(cb: (payload: { prompt: string; model: string; effort: EffortLevel }) => void): () => void;
   promoteQuickPrompt(payload: { prompt: string; model: string; effort: EffortLevel }): Promise<void>;
   closeQuickWindow(): Promise<void>;
+  createArtifactPreview?(html: string): Promise<string>;
+  releaseArtifactPreview?(url: string): Promise<void>;
   saveArtifactFile(defaultName: string, content: string): Promise<string | null>;
   listMcpServers(): Promise<{ configPath: string; servers: McpServerStatus[] }>;
   saveMcpServer(name: string, config: McpServerConfig): Promise<McpServerStatus[]>;
   removeMcpServer(name: string): Promise<McpServerStatus[]>;
   reloadMcpServers(): Promise<McpServerStatus[]>;
   pickWorkspaceDir(): Promise<string | null>;
+  activateWorkspaceDir(dir: string): Promise<AppSettings>;
   getWorkspaceTree(dir: string): Promise<CodeFileNode[]>;
   readWorkspaceFile(filePath: string): Promise<{ content: string; truncated: boolean }>;
   getWorkspaceGit(dir: string): Promise<CodeGitState>;
@@ -436,12 +439,12 @@ export interface XaLLDesktopBridge {
   }): Promise<{ runId: string }>;
   stopCodeAgent(runId: string): Promise<void>;
   onCodeRunEvent(cb: (ev: CodeRunEvent) => void): () => void;
-  runShellCommand(params: { dir: string; command: string }): Promise<{ taskId: string }>;
+  runShellCommand(params: { dir: string; command: string }): Promise<{ taskId: string | null }>;
   stopShellCommand(taskId: string): Promise<void>;
   onShellEvent(cb: (ev: ShellTaskEvent) => void): () => void;
   listWorkspaceArtifacts(dir: string): Promise<WorkspaceArtifactEntry[]>;
   saveWorkspaceNote(dir: string, title: string, content: string): Promise<WorkspaceArtifactEntry>;
-  deleteWorkspaceNote(id: string): Promise<boolean>;
+  deleteWorkspaceNote(id: string, dir?: string): Promise<boolean>;
   listSideQuestions(dir: string): Promise<SideQuestionRecord[]>;
   askSideQuestion(params: { dir: string; prompt: string; model?: string }): Promise<SideQuestionRecord>;
   deleteSideQuestion(id: string): Promise<boolean>;
@@ -462,8 +465,18 @@ export interface XaLLDesktopBridge {
   windowControl(action: "minimize" | "maximize" | "close"): Promise<void>;
 }
 
+export type QuickPrompt = { prompt: string; model: string; effort: EffortLevel };
+export type QuickAppearance = Pick<AppSettings, "theme" | "language" | "defaultModel" | "defaultEffort">;
+
+export interface QuickEntryBridge {
+  submit(payload: QuickPrompt): Promise<void>;
+  close(): Promise<void>;
+  getAppearance(): Promise<QuickAppearance>;
+}
+
 declare global {
   interface Window {
     xallDesktop?: XaLLDesktopBridge;
+    xallQuick?: QuickEntryBridge;
   }
 }

@@ -23,8 +23,10 @@ import { SelectMenu, type SelectOption } from "./SelectMenu";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 
 export const MODEL_OPTIONS = [
-  { value: "xallmi-lem", label: "XaLLmi LeM (9B)" },
-  { value: "xallbi-ion", label: "XaLLbi IoN (35B)" },
+  { value: "xallmi-lem", label: "XaLLmi LeM (9B Full)" },
+  { value: "xallmi-hom", label: "XaLLmi HoM (9B Compact · 256K)" },
+  { value: "xallbi-ion", label: "XaLLbi IoN (Full)" },
+  { value: "xallbi-com", label: "XaLLbi CoM (Compact · 512K)" },
   { value: "xall-auto", label: "XaLL Auto" },
 ];
 

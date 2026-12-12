@@ -60,7 +60,7 @@ rl.on("line", (line) => {
       const statuses = await host.upsertServer("demo", {
         command: process.execPath,
         args: [mockServerPath],
-      });
+      }, async () => true);
       expect(statuses).toHaveLength(1);
       expect(statuses[0].connected).toBe(true);
       expect(statuses[0].tools).toHaveLength(1);
@@ -73,4 +73,18 @@ rl.on("line", (line) => {
       host.shutdown();
     }
   });
+});
+
+it("keeps persisted servers disconnected unless the launch policy approves them", async () => {
+  const dir = fs.mkdtempSync(path.resolve(".mcp-security-test-"));
+  const config = path.join(dir, "mcp.json");
+  fs.writeFileSync(config, JSON.stringify({ mcpServers: { pending: { command: "nonexistent-test-command" } } }));
+  const host = new McpHost(config);
+  try {
+    expect((await host.reloadAll())[0]).toMatchObject({ name: "pending", connected: false });
+    expect((await host.reloadAll())[0].error).toBeUndefined();
+  } finally {
+    host.shutdown();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

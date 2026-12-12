@@ -882,6 +882,10 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     async pickWorkspaceDir() {
       return settings.workspaceDir;
     },
+    async activateWorkspaceDir(dir) {
+      settings = { ...settings, workspaceDir: dir };
+      return settings;
+    },
     async getWorkspaceTree() {
       return demoTree;
     },

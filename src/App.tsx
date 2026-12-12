@@ -40,6 +40,7 @@ export function App() {
   const bridge = useMemo<XaLLDesktopBridge>(() => window.xallDesktop ?? createBrowserDemoBridge(), []);
 
   const [ready, setReady] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState("");
   const [isQuickMode, setIsQuickMode] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>("chat");
   const [threads, setThreads] = useState<ChatThread[]>([]);
@@ -93,6 +94,15 @@ export function App() {
     let mounted = true;
     void (async () => {
       const init = await bridge.getInitialState();
+      if (!mounted) return;
+      const firstWorkspace = init.codeSessions?.[0]?.workspaceDir;
+      if (!init.isQuickMode && firstWorkspace && firstWorkspace !== init.settings.workspaceDir) {
+        try {
+          init.settings = await bridge.activateWorkspaceDir(firstWorkspace);
+        } catch {
+          if (mounted) setWorkspaceError("Select the saved session’s folder again to use its workspace.");
+        }
+      }
       if (!mounted) return;
       setThreads(init.threads);
       setCodeSessions(init.codeSessions || []);
@@ -492,20 +502,25 @@ export function App() {
     setActiveTab("code");
   }, [bridge, activeCodeSession, codeSessions, settings.workspaceDir]);
 
-  const handleSelectCodeSession = useCallback(
-    (sessionId: string) => {
-      setActiveCodeSessionId(sessionId);
-      setActiveTab("code");
-      const target = codeSessionsRef.current.find((s) => s.id === sessionId);
-      if (target && target.workspaceDir && target.workspaceDir !== settings.workspaceDir) {
-        void bridge.saveSettings({ workspaceDir: target.workspaceDir }).then((next) => {
-          setSettings(next);
-          void bridge.listSkills(target.workspaceDir).then(setSkills);
-        });
+  const activateCodeSession = useCallback(async (target: CodeSession) => {
+    setWorkspaceError("");
+    if (target.workspaceDir && target.workspaceDir !== settings.workspaceDir) {
+      try {
+        const next = await bridge.activateWorkspaceDir(target.workspaceDir);
+        setSettings(next);
+        void bridge.listSkills(next.workspaceDir).then(setSkills);
+      } catch (error) {
+        setWorkspaceError(error instanceof Error ? error.message : String(error));
       }
-    },
-    [bridge, settings.workspaceDir],
-  );
+    }
+    setActiveCodeSessionId(target.id);
+    setActiveTab("code");
+  }, [bridge, settings.workspaceDir]);
+
+  const handleSelectCodeSession = useCallback((sessionId: string) => {
+    const target = codeSessionsRef.current.find((item) => item.id === sessionId);
+    if (target) void activateCodeSession(target);
+  }, [activateCodeSession]);
 
   const handleDeleteCodeSession = useCallback(
     async (sessionId: string) => {
@@ -519,10 +534,10 @@ export function App() {
       }
       setCodeSessions(remaining);
       if (activeCodeSessionId === sessionId) {
-        setActiveCodeSessionId(remaining[0].id);
+        await activateCodeSession(remaining[0]);
       }
     },
-    [bridge, codeSessions, activeCodeSessionId, settings.workspaceDir],
+    [bridge, codeSessions, activeCodeSessionId, settings.workspaceDir, activateCodeSession],
   );
 
   const handleNewChat = useCallback(
@@ -658,16 +673,20 @@ export function App() {
     if (command === "model") {
       if (activeThread) {
         const low = args.toLowerCase();
+        const cycle = ["xallmi-lem", "xallmi-hom", "xallbi-ion", "xallbi-com"];
+        const curIdx = cycle.indexOf(activeThread.model);
         const nextModel =
-          low.includes("ion") || low.includes("35")
-            ? "xallbi-ion"
-            : low.includes("auto")
-              ? "xall-auto"
-              : low.includes("lem") || low.includes("9")
-                ? "xallmi-lem"
-                : activeThread.model === "xallmi-lem"
-                  ? "xallbi-ion"
-                  : "xallmi-lem";
+          low.includes("com")
+            ? "xallbi-com"
+            : low.includes("ion") || low.includes("35")
+              ? "xallbi-ion"
+              : low.includes("hom")
+                ? "xallmi-hom"
+                : low.includes("auto")
+                  ? "xall-auto"
+                  : low.includes("lem") || low.includes("9")
+                    ? "xallmi-lem"
+                    : cycle[(curIdx + 1) % cycle.length];
         await handleUpdateActiveThread({ model: nextModel });
       }
       return true;
@@ -914,7 +933,8 @@ export function App() {
               language={settings.language || "ru"}
               bridge={bridge}
               session={activeCodeSession}
-              initialDir={activeCodeSession.workspaceDir || settings.workspaceDir}
+              initialDir={workspaceError ? "" : settings.workspaceDir}
+              workspaceError={workspaceError}
               recentDirs={settings.recentWorkspaces || []}
               mcpServers={mcpServers}
               externalProviders={settings.externalProviders || []}
@@ -931,12 +951,12 @@ export function App() {
                 setSettingsOpen(true);
               }}
               onOpenStore={() => setActiveTab("store")}
-              onWorkspaceDirChanged={(dir) => {
+              onWorkspaceDirChanged={(next) => {
+                const dir = next.workspaceDir;
+                setWorkspaceError("");
+                setSettings(next);
                 mutateCodeSession(activeCodeSession.id, (prev) => ({ ...prev, workspaceDir: dir }), true);
-                void bridge.saveSettings({ workspaceDir: dir }).then((next) => {
-                  setSettings(next);
-                  void bridge.listSkills(dir).then(setSkills);
-                });
+                void bridge.listSkills(dir).then(setSkills);
               }}
             />
           ) : null}

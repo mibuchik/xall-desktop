@@ -260,6 +260,7 @@ export interface UiStrings {
   externalBaseUrlLabel: string;
   externalApiKeyLabel: string;
   externalApiKeySavedHint: (hint: string) => string;
+  externalClearSavedKey: string;
   externalModelsLabel: string;
   externalModelsHint: string;
   externalTestBtn: string;
@@ -398,8 +399,10 @@ const RU: UiStrings = {
   removeItem: (name) => `Удалить ${name}`,
 
   modelDescriptions: {
-    "xallmi-lem": "Быстрая 9B модель для кода и чата",
-    "xallbi-ion": "Глубокая 35B-A3B для сложных задач",
+    "xallmi-lem": "Полная 9B (5.6 ГБ) — лучший быстрый код и точность (12+ ГБ VRAM)",
+    "xallmi-hom": "Компактная 9B (4.4 ГБ · 256K) — длинный контекст на 8 ГБ GPU",
+    "xallbi-ion": "Полная MoE (31 ГБ) — максимум знаний без сжатия (32+ ГБ RAM)",
+    "xallbi-com": "Компактная MoE (18.5 ГБ · 512K) — для ноутбуков 16–32 ГБ RAM",
     "xall-auto": "Автовыбор между LeM и IoN",
   },
   effortLabels: {
@@ -663,6 +666,7 @@ const RU: UiStrings = {
   externalCancelBtn: "Отмена",
   externalEditBtn: "Изменить",
   externalModelsCount: (n) => `${n} ${n === 1 ? "модель" : n >= 2 && n <= 4 ? "модели" : "моделей"}`,
+  externalClearSavedKey: "Удалить сохранённый ключ при сохранении",
   externalKeyStored: "Ключ сохранён",
   externalNoKey: "Без ключа",
   externalUseFetchedModels: "Найдено на сервере (клик — добавить/убрать):",
@@ -781,8 +785,10 @@ const EN: UiStrings = {
   removeItem: (name) => `Remove ${name}`,
 
   modelDescriptions: {
-    "xallmi-lem": "Fast 9B coding and reasoning model",
-    "xallbi-ion": "Deep 35B-A3B model for complex tasks",
+    "xallmi-lem": "Full 9B (5.6 GB) — sharpest fast coding & accuracy (12+ GB VRAM)",
+    "xallmi-hom": "Compact 9B (4.4 GB · 256K) — long context on 8 GB GPU",
+    "xallbi-ion": "Full MoE (31 GB) — full 4-bit weights & knowledge (32+ GB RAM)",
+    "xallbi-com": "Compact MoE (18.5 GB · 512K) — long context for 16–32 GB RAM laptops",
     "xall-auto": "Automatic routing between LeM and IoN",
   },
   effortLabels: {
@@ -1040,6 +1046,7 @@ const EN: UiStrings = {
   externalCancelBtn: "Cancel",
   externalEditBtn: "Edit",
   externalModelsCount: (n) => `${n} ${n === 1 ? "model" : "models"}`,
+  externalClearSavedKey: "Clear stored key on save",
   externalKeyStored: "Key stored",
   externalNoKey: "No key",
   externalUseFetchedModels: "Discovered models (click to toggle):",

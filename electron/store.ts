@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { canonicalWorkspace } from "./workspacePolicy";
+import { normalizeEndpoint } from "./endpoints";
 import { removeArtifactFromMessageContent } from "../src/lib/artifacts";
 import type {
   AppSettings,
@@ -33,6 +35,8 @@ interface PersistedData {
   codeSessions?: CodeSession[];
   sideQuestions?: SideQuestionRecord[];
   workspaceNotes?: StoredNote[];
+  approvedWorkspaces?: Record<string, string>;
+  gatewayApproval?: { origin: string; keyPath: string };
 }
 
 export function defaultDataDir(): string {
@@ -70,6 +74,8 @@ export class DesktopStore {
   constructor(filePath?: string) {
     this.filePath = filePath || path.join(defaultDataDir(), "state.json");
     this.data = this.load();
+    // Persist canonical root identities before a later launch can re-resolve legacy paths.
+    if (this.data.approvedWorkspaces && this.data.settings.workspaceDir) this.persist();
   }
 
   private load(): PersistedData {
@@ -95,8 +101,28 @@ export class DesktopStore {
         mergedSettings.workspaceDir = "";
       }
       const rawCodeSessions = Array.isArray(parsed.codeSessions) ? parsed.codeSessions : [];
+      const approvedWorkspaces: Record<string, string> = Object.create(null);
+      const recent = Array.isArray(mergedSettings.recentWorkspaces) ? mergedSettings.recentWorkspaces : [];
+      if (parsed.approvedWorkspaces && typeof parsed.approvedWorkspaces === "object") {
+        for (const [alias, canonical] of Object.entries(parsed.approvedWorkspaces)) {
+          if (typeof canonical === "string" && path.isAbsolute(alias) && path.isAbsolute(canonical)) approvedWorkspaces[alias] = canonical;
+        }
+      } else {
+        // Migrate only roots already recorded as selected, not paths saved in arbitrary sessions.
+        for (const dir of [mergedSettings.workspaceDir, ...recent]) {
+          try {
+            const canonical = canonicalWorkspace(dir);
+            approvedWorkspaces[dir] = canonical;
+            approvedWorkspaces[canonical] = canonical;
+          } catch { /* Ignore unavailable legacy directories. */ }
+        }
+      }
+      mergedSettings.workspaceDir = approvedWorkspaces[mergedSettings.workspaceDir] || "";
+      mergedSettings.recentWorkspaces = [...new Set(recent.map((dir) => approvedWorkspaces[dir]).filter(Boolean))];
+      const canonicalSavedRoot = (dir: string) => approvedWorkspaces[dir] || dir;
       const sanitizedCodeSessions: CodeSession[] = rawCodeSessions.map((sess) => ({
         ...sess,
+        workspaceDir: canonicalSavedRoot(sess.workspaceDir),
         runs: Array.isArray(sess.runs)
           ? sess.runs.map((r) =>
               r.status === "running"
@@ -111,8 +137,14 @@ export class DesktopStore {
         projects: Array.isArray(parsed.projects) ? parsed.projects : [],
         threads: Array.isArray(parsed.threads) ? parsed.threads : [],
         codeSessions: sanitizedCodeSessions,
-        sideQuestions: Array.isArray(parsed.sideQuestions) ? parsed.sideQuestions : [],
-        workspaceNotes: Array.isArray(parsed.workspaceNotes) ? parsed.workspaceNotes : [],
+        sideQuestions: Array.isArray(parsed.sideQuestions)
+          ? parsed.sideQuestions.map((entry) => ({ ...entry, workspaceDir: canonicalSavedRoot(entry.workspaceDir) }))
+          : [],
+        workspaceNotes: Array.isArray(parsed.workspaceNotes)
+          ? parsed.workspaceNotes.map((entry) => ({ ...entry, workspaceDir: canonicalSavedRoot(entry.workspaceDir) }))
+          : [],
+        approvedWorkspaces,
+        gatewayApproval: parsed.gatewayApproval,
       };
     } catch {
       return fallback;
@@ -123,7 +155,7 @@ export class DesktopStore {
     const dir = path.dirname(this.filePath);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
-    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { encoding: "utf-8", mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { encoding: "utf-8", mode: 0o600, flag: "wx" });
     fs.renameSync(tmp, this.filePath);
   }
 
@@ -131,6 +163,7 @@ export class DesktopStore {
     return {
       ...this.data.settings,
       externalProviders: [...(this.data.settings.externalProviders || [])],
+      recentWorkspaces: [...this.data.settings.recentWorkspaces],
     };
   }
 
@@ -162,14 +195,58 @@ export class DesktopStore {
   }
 
   updateSettings(patch: Partial<AppSettings>): AppSettings {
-    const next = { ...this.data.settings, ...patch };
-    if (patch.workspaceDir) {
-      const prev = Array.isArray(next.recentWorkspaces) ? next.recentWorkspaces : [];
-      next.recentWorkspaces = [patch.workspaceDir, ...prev.filter((d) => d !== patch.workspaceDir)].slice(0, 8);
-    }
-    this.data.settings = next;
+    this.data.settings = { ...this.data.settings, ...patch };
     this.persist();
     return this.getSettings();
+  }
+
+  selectWorkspace(dir: string): string {
+    const canonical = canonicalWorkspace(dir);
+    const known = this.data.approvedWorkspaces ??= Object.create(null);
+    known[dir] = canonical;
+    known[canonical] = canonical;
+    this.activateWorkspace(canonical);
+    return canonical;
+  }
+
+  private resolveApprovedWorkspace(dir: string): string {
+    if (typeof dir !== "string") throw new Error("Invalid workspace folder");
+    const expected = this.data.approvedWorkspaces?.[dir];
+    if (!expected || canonicalWorkspace(expected) !== expected) throw new Error("Select this workspace folder in the file picker first");
+    return expected;
+  }
+
+  activateWorkspace(dir: string): AppSettings {
+    const canonical = this.resolveApprovedWorkspace(dir);
+    const prev = this.data.settings.recentWorkspaces;
+    return this.updateSettings({ workspaceDir: canonical, recentWorkspaces: [canonical, ...prev.filter((d) => d !== canonical)].slice(0, 8) });
+  }
+
+  requireActiveWorkspace(requested?: string): string {
+    const current = this.resolveApprovedWorkspace(this.data.settings.workspaceDir);
+    if (requested !== undefined && this.resolveApprovedWorkspace(requested) !== current) throw new Error("Workspace is not active");
+    return current;
+  }
+
+  hasGatewayApproval(apiUrl: string, keyPath: string): boolean {
+    const origin = new URL(normalizeEndpoint(apiUrl)).origin;
+    const approval = this.data.gatewayApproval ?? {
+      origin: new URL(defaultSettings().apiUrl).origin,
+      keyPath: defaultSettings().keyPath,
+    };
+    return approval.origin === origin && approval.keyPath === keyPath;
+  }
+
+  saveGatewayApproval(apiUrl: string, keyPath: string): void {
+    this.data.gatewayApproval = { origin: new URL(normalizeEndpoint(apiUrl)).origin, keyPath };
+  }
+
+  getGatewaySettings(): AppSettings {
+    const settings = this.getSettings();
+    try {
+      if (this.hasGatewayApproval(settings.apiUrl, settings.keyPath)) return settings;
+    } catch { /* Invalid legacy endpoint. */ }
+    return { ...settings, keyPath: "" };
   }
 
   listThreads(): ChatThread[] {
@@ -244,9 +321,14 @@ export class DesktopStore {
   }): CodeSession {
     const now = Date.now();
     const s = this.data.settings;
-    const defaultModelSpec = s.defaultModel.includes("ion")
-      ? "xall-turbo/xallbi-ion:latest"
-      : "xall-turbo/xallmi-lem:latest";
+    const lowDef = s.defaultModel.toLowerCase();
+    const defaultModelSpec = lowDef.includes("com")
+      ? "xall-turbo/xallbi-com:latest"
+      : lowDef.includes("ion")
+        ? "xall-turbo/xallbi-ion:latest"
+        : lowDef.includes("hom")
+          ? "xall-turbo/xallmi-hom:latest"
+          : "xall-turbo/xallmi-lem:latest";
     const session: CodeSession = {
       id: `code_${crypto.randomBytes(8).toString("hex")}`,
       title: opts?.title?.trim() || "New code chat",
@@ -433,9 +515,9 @@ export class DesktopStore {
     return rec;
   }
 
-  deleteSideQuestion(id: string): boolean {
+  deleteSideQuestion(id: string, workspaceDir?: string): boolean {
     const all = this.data.sideQuestions || [];
-    const next = all.filter((q) => q.id !== id);
+    const next = all.filter((q) => q.id !== id || (workspaceDir !== undefined && q.workspaceDir !== workspaceDir));
     if (next.length === all.length) return false;
     this.data.sideQuestions = next;
     this.persist();
@@ -476,9 +558,9 @@ export class DesktopStore {
     };
   }
 
-  deleteWorkspaceNote(id: string): boolean {
+  deleteWorkspaceNote(id: string, workspaceDir?: string): boolean {
     const all = this.data.workspaceNotes || [];
-    const next = all.filter((n) => n.id !== id);
+    const next = all.filter((n) => n.id !== id || (workspaceDir !== undefined && n.workspaceDir !== workspaceDir));
     if (next.length === all.length) return false;
     this.data.workspaceNotes = next;
     this.persist();

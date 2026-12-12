@@ -1,13 +1,15 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { providerEnvVarName } from "../src/lib/externalProviders";
+import { parseExternalCodeModelSpec, providerEnvVarName } from "../src/lib/externalProviders";
 import type { ExternalApiProvider } from "../src/lib/types";
 import { defaultDataDir } from "./store";
+import { normalizeProviderEndpoint, providerOrigin, type ProviderEndpoint } from "./endpoints";
 
 interface StoredSecretEntry {
   encoding: "safeStorage" | "plain";
   value: string;
+  binding?: { origin: string; protocol: ProviderEndpoint["protocol"] };
 }
 
 interface SecretFileData {
@@ -73,7 +75,7 @@ export class ProviderSecretsStore {
   constructor(filePath?: string, cipher?: SecretCipher | null) {
     this.filePath = filePath || path.join(defaultDataDir(), "provider-secrets.json");
     this.cipher = cipher === undefined ? createElectronSecretCipher() : cipher;
-    this.entries = this.load();
+    this.entries = Object.assign(Object.create(null) as Record<string, StoredSecretEntry>, this.load());
   }
 
   private load(): Record<string, StoredSecretEntry> {
@@ -81,7 +83,7 @@ export class ProviderSecretsStore {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, "utf-8")) as Partial<SecretFileData>;
       if (parsed && typeof parsed.keys === "object" && parsed.keys) {
-        return { ...parsed.keys };
+        return Object.assign(Object.create(null) as Record<string, StoredSecretEntry>, parsed.keys);
       }
       return {};
     } catch {
@@ -94,7 +96,7 @@ export class ProviderSecretsStore {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const payload: SecretFileData = { version: 1, keys: this.entries };
     const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { encoding: "utf-8", mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { encoding: "utf-8", mode: 0o600, flag: "wx" });
     fs.renameSync(tmp, this.filePath);
     try {
       fs.chmodSync(this.filePath, 0o600);
@@ -103,29 +105,33 @@ export class ProviderSecretsStore {
     }
   }
 
-  setKey(providerId: string, apiKey: string): void {
+  setKey(providerId: string, apiKey: string, endpoint?: ProviderEndpoint): void {
     const trimmed = apiKey.trim();
     if (!trimmed) {
       this.deleteKey(providerId);
       return;
     }
+    const binding = endpoint ? { protocol: endpoint.protocol, origin: providerOrigin(endpoint) } : undefined;
     if (this.cipher?.isStrongEncryptionAvailable()) {
       this.entries[providerId] = {
         encoding: "safeStorage",
         value: this.cipher.encrypt(trimmed),
+        binding,
       };
     } else {
       this.entries[providerId] = {
         encoding: "plain",
         value: trimmed,
+        binding,
       };
     }
     this.persist();
   }
 
-  getKey(providerId: string): string | null {
+  getKey(providerId: string, endpoint: ProviderEndpoint): string | null {
     const entry = this.entries[providerId];
-    if (!entry) return null;
+    if (!entry?.binding || entry.binding.protocol !== endpoint.protocol || entry.binding.origin !== providerOrigin(endpoint)) return null;
+    if (typeof entry.value !== "string") return null;
     if (entry.encoding === "safeStorage") {
       if (!this.cipher) return null;
       try {
@@ -137,8 +143,18 @@ export class ProviderSecretsStore {
     return entry.value.trim() || null;
   }
 
-  hasKey(providerId: string): boolean {
-    return Boolean(this.getKey(providerId));
+  hasStoredKey(providerId: string): boolean {
+    return Boolean(this.entries[providerId]);
+  }
+
+  needsBinding(providerId: string): boolean {
+    return this.hasStoredKey(providerId) && !this.entries[providerId].binding;
+  }
+
+  bindKey(providerId: string, endpoint: ProviderEndpoint): void {
+    if (!this.needsBinding(providerId)) throw new Error("Only unbound legacy keys can be approved this way");
+    this.entries[providerId].binding = { origin: providerOrigin(endpoint), protocol: endpoint.protocol };
+    this.persist();
   }
 
   deleteKey(providerId: string): void {
@@ -151,16 +167,18 @@ export class ProviderSecretsStore {
    * Build process-scoped env vars (`XALL_EXT_KEY_<SLUG>`) for spawning `xall` CLI
    * without writing raw API keys into `~/.config/xall/xall.json`.
    */
-  buildCodeEnvOverrides(providers: readonly ExternalApiProvider[]): Record<string, string> {
-    const env: Record<string, string> = {};
-    for (const provider of providers) {
-      if (!provider.enabled) continue;
-      const key = this.getKey(provider.id);
-      if (key) {
-        env[providerEnvVarName(provider.id)] = key;
-      }
+  buildCodeEnvOverrides(providers: readonly ExternalApiProvider[], modelSpec: string): Record<string, string> {
+    const selected = parseExternalCodeModelSpec(modelSpec, providers);
+    if (!selected?.provider.enabled) return {};
+    const { provider } = selected;
+    const key = this.getKey(provider.id, provider);
+    if (!key && this.hasStoredKey(provider.id)) throw new Error("Approve or replace this provider key in Settings → API");
+    if (!key) return {};
+    const envName = providerEnvVarName(provider.id);
+    if (providers.some((other) => other.id !== provider.id && other.enabled && providerEnvVarName(other.id) === envName)) {
+      throw new Error("Two providers share a Code credential environment name. Re-create one under a different name.");
     }
-    return env;
+    return { [envName]: key };
   }
 }
 
@@ -184,7 +202,9 @@ export function syncExternalProvidersToXallConfig(
   providers: readonly ExternalApiProvider[],
   configPath: string = defaultXallCliConfigPath(),
 ): void {
-  if (!fs.existsSync(configPath)) return;
+  const stat = fs.lstatSync(configPath, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (!stat.isFile() || stat.size > 2_000_000) throw new Error("Invalid XaLL CLI config file");
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(fs.readFileSync(configPath, "utf-8")) as Record<string, unknown>;
@@ -207,15 +227,21 @@ export function syncExternalProvidersToXallConfig(
 
   for (const p of providers) {
     if (!p.enabled || !p.id.startsWith("ext_") || p.models.length === 0) continue;
+    let baseURL: string;
+    try {
+      baseURL = normalizeProviderEndpoint(p.baseUrl, p.protocol);
+    } catch {
+      continue;
+    }
     const envVar = providerEnvVarName(p.id);
     const settings: Record<string, unknown> = {
-      baseURL: p.baseUrl,
+      baseURL,
     };
     if (p.hasKey) {
       settings.apiKey = `{env:${envVar}}`;
     }
 
-    const modelsMap: Record<string, unknown> = {};
+    const modelsMap: Record<string, unknown> = Object.create(null);
     for (const modelId of p.models) {
       modelsMap[modelId] = {
         modelID: modelId,
@@ -239,6 +265,6 @@ export function syncExternalProvidersToXallConfig(
 
   parsed.providers = existingProviders;
   const tmp = `${configPath}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, `${JSON.stringify(parsed, null, 2)}\n`, { encoding: "utf-8", mode: 0o600 });
+  fs.writeFileSync(tmp, `${JSON.stringify(parsed, null, 2)}\n`, { encoding: "utf-8", mode: 0o600, flag: "wx" });
   fs.renameSync(tmp, configPath);
 }

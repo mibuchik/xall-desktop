@@ -290,11 +290,14 @@ function renderOfflineMermaidSvg(source: string): string {
   </svg>`;
 }
 
-export function buildSandboxDocument(artifact: ArtifactItem, theme: AppTheme = "warm-charcoal"): string {
-  // Explicit CSP + explicit color-scheme inside isolated sandboxed blob iframe (no allow-same-origin!)
-  const sandboxCsp =
-    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:;";
+// Shared by the standalone response and the browser demo's sandboxed blob.
+export const ARTIFACT_CSP = [
+  "default-src 'none'", "connect-src 'none'", "base-uri 'none'", "form-action 'none'",
+  "frame-src 'none'", "object-src 'none'", "worker-src 'none'",
+  "style-src 'unsafe-inline'", "script-src 'unsafe-inline'", "img-src data: blob:", "font-src data:",
+].join("; ");
 
+export function buildSandboxDocument(artifact: ArtifactItem, theme: AppTheme = "warm-charcoal"): string {
   const isLight =
     theme === "warm-paper" ||
     (theme === "system" &&
@@ -312,7 +315,7 @@ export function buildSandboxDocument(artifact: ArtifactItem, theme: AppTheme = "
   const baseHead = `
     <meta charset="UTF-8" />
     <meta name="color-scheme" content="${scheme}" />
-    <meta http-equiv="Content-Security-Policy" content="${sandboxCsp}" />
+    <meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}" />
     <style>
       :root { color-scheme: ${scheme}; }
       * { box-sizing: border-box; }
@@ -340,18 +343,9 @@ export function buildSandboxDocument(artifact: ArtifactItem, theme: AppTheme = "
   `;
 
   if (artifact.kind === "html") {
-    const hasDocTag = /<!doctype|<html/i.test(artifact.content);
-    if (hasDocTag) {
-      if (/<head[^>]*>/i.test(artifact.content)) {
-        return artifact.content.replace(
-          /<head[^>]*>/i,
-          (m) =>
-            `${m}<meta name="color-scheme" content="${scheme}" /><meta http-equiv="Content-Security-Policy" content="${sandboxCsp}" />`,
-        );
-      }
-      return `<!doctype html><html lang="en"><head>${baseHead}</head><body>${artifact.content}</body></html>`;
-    }
-    return `<!doctype html><html lang="en"><head>${baseHead}</head><body>${artifact.content}</body></html>`;
+    // Emit a trusted head first. The HTML parser can normalize a whole document
+    // or a fragment afterward; no part of the input can precede the policy.
+    return `<!doctype html><html><head>${baseHead}</head>${artifact.content}</html>`;
   }
 
   if (artifact.kind === "svg") {

@@ -103,8 +103,9 @@ describe("ProviderSecretsStore & xall.json sync", () => {
     );
 
     const secrets = new ProviderSecretsStore(secretsPath, null);
-    secrets.setKey("ext_openai", "sk-super-secret-value-9999");
-    expect(secrets.getKey("ext_openai")).toBe("sk-super-secret-value-9999");
+    const endpoint = { protocol: "openai-compatible", baseUrl: "https://api.openai.com/v1" } as const;
+    secrets.setKey("ext_openai", "sk-super-secret-value-9999", endpoint);
+    expect(secrets.getKey("ext_openai", endpoint)).toBe("sk-super-secret-value-9999");
     const mode = fs.statSync(secretsPath).mode & 0o777;
     expect(mode).toBe(0o600);
 
@@ -152,7 +153,7 @@ describe("ProviderSecretsStore & xall.json sync", () => {
       },
     });
 
-    const env = secrets.buildCodeEnvOverrides(providers);
+    const env = secrets.buildCodeEnvOverrides(providers, "ext_openai/gpt-4.1");
     expect(env).toEqual({ XALL_EXT_KEY_OPENAI: "sk-super-secret-value-9999" });
   });
 });

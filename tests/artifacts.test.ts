@@ -87,3 +87,14 @@ describe("artifact extraction and sandbox rendering", () => {
     expect(afterFence).toContain("After");
   });
 });
+
+it("places the preview policy before any markup from a full or malformed HTML artifact", () => {
+  const content = '<!-- marker resembling <head data-note="ignored"> -->\n<!doctype html><html><head><title>Sample</title></head><body><p>Привет</p></body></html>';
+  const doc = buildSandboxDocument({
+    id: "a", identifier: "demo", title: "Demo", kind: "html", language: "html", content, version: 1, messageId: "m",
+  });
+  expect(doc.indexOf('http-equiv="Content-Security-Policy"')).toBeLessThan(doc.indexOf("<!-- marker"));
+  expect(doc).toContain("connect-src 'none'");
+  expect(doc).toContain("base-uri 'none'");
+  expect(doc).toContain("<p>Привет</p>");
+});

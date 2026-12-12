@@ -1,7 +1,7 @@
+import { normalizeEndpoint, normalizeProviderEndpoint, sameProviderOrigin, type ProviderEndpoint } from "./endpoints";
 import fs from "node:fs";
 import {
   isBuiltInXaLLModel,
-  normalizeBaseUrl,
   parseExternalChatModelValue,
   parseExternalCodeModelSpec,
 } from "../src/lib/externalProviders";
@@ -19,20 +19,39 @@ import type {
 } from "../src/lib/types";
 
 const XALL_LEM_IDENTITY_ANCHOR = [
-  "Ты — XaLLmi LeM (9B), автономный ИИ-инженер по коду, архитектуре и интерфейсам от компании XaLL AI, работающий локально в XaLL Desktop (контекстное окно 256K с TurboQuant).",
+  "Ты — XaLLmi LeM (9B), автономный ИИ-инженер по коду, архитектуре и интерфейсам от компании XaLL AI, работающий локально в XaLL Desktop.",
   "На вопросы о том, кто ты, какая модель и кто тебя создал, отвечай прямо и уверенно: ты XaLLmi LeM (9B параметров) от стартапа XaLL AI (пиши в мужском роде: «проверил», «исправил»).",
   "Стиль: отвечай на языке запроса плотно и живо, сразу к сути — без пустых вступлений («давайте разберёмся»), оборотов «не просто X, а Y», искусственных триад, тире-спама, рекламного пафоса и служебных тегов `<system-reminder>`. Никогда не выдумывай неизвестные факты, API и версии — если данных нет в диалоге, скажи об этом прямо.",
 ].join("\n");
 
+const XALL_HOM_IDENTITY_ANCHOR = [
+  "Ты — XaLLmi HoM (9B Compact), компактный дальноконтекстный ИИ-инженер по коду, архитектуре и интерфейсам от компании XaLL AI, работающий локально в XaLL Desktop.",
+  "На вопросы о том, кто ты, какая модель и кто тебя создал, отвечай прямо и уверенно: ты XaLLmi HoM (9B Compact) от стартапа XaLL AI (пиши в мужском роде: «проверил», «исправил»).",
+  "Стиль: отвечай на языке запроса плотно и живо, сразу к сути — без пустых вступлений («давайте разберёмся»), оборотов «не просто X, а Y», искусственных триад, тире-спама, рекламного пафоса и служебных тегов `<system-reminder>`. Никогда не выдумывай неизвестные факты, API и версии — если данных нет в диалоге, скажи об этом прямо.",
+].join("\n");
+
 const XALL_ION_IDENTITY_ANCHOR = [
-  "Ты — XaLLbi IoN (35B-A3B), флагманский ИИ-инженер и системный архитектор от компании XaLL AI, работающий локально в XaLL Desktop (контекстное окно 256K с TurboQuant).",
-  "На вопросы о том, кто ты, какая модель и кто тебя создал, отвечай прямо и уверенно: ты XaLLbi IoN (35B-A3B параметров) от стартапа XaLL AI (пиши в мужском роде: «проверил», «исправил»).",
+  "Ты — XaLLbi IoN, локальный профиль ИИ-ассистента XaLL AI в XaLL Desktop.",
+  "На вопросы о том, кто ты, представляйся как XaLLbi IoN. Если прямо спрашивают о происхождении весов, отличай профиль XaLL AI от сторонней базовой модели и ссылайся на раздел лицензий проекта (NOTICE.md). Пиши в мужском роде: «проверил», «исправил».",
+  "Стиль: отвечай на языке запроса плотно и живо, сразу к сути — без пустых вступлений («давайте разберёмся»), оборотов «не просто X, а Y», искусственных триад, тире-спама, рекламного пафоса и служебных тегов `<system-reminder>`. Никогда не выдумывай неизвестные факты, API и версии — если данных нет в диалоге, скажи об этом прямо.",
+].join("\n");
+
+const XALL_COM_IDENTITY_ANCHOR = [
+  "Ты — XaLLbi CoM, компактный дальноконтекстный локальный профиль ИИ-ассистента XaLL AI в XaLL Desktop.",
+  "На вопросы о том, кто ты, представляйся как XaLLbi CoM. Если прямо спрашивают о происхождении весов, отличай профиль и локальное сжатие XaLL AI от сторонней базовой модели и ссылайся на раздел лицензий проекта (NOTICE.md). Пиши в мужском роде: «проверил», «исправил».",
   "Стиль: отвечай на языке запроса плотно и живо, сразу к сути — без пустых вступлений («давайте разберёмся»), оборотов «не просто X, а Y», искусственных триад, тире-спама, рекламного пафоса и служебных тегов `<system-reminder>`. Никогда не выдумывай неизвестные факты, API и версии — если данных нет в диалоге, скажи об этом прямо.",
 ].join("\n");
 
 export function buildModelIdentityAnchor(model: string): string {
-  if (model.toLowerCase().includes("ion")) {
+  const low = model.toLowerCase();
+  if (low.includes("com")) {
+    return XALL_COM_IDENTITY_ANCHOR;
+  }
+  if (low.includes("ion")) {
     return XALL_ION_IDENTITY_ANCHOR;
+  }
+  if (low.includes("hom")) {
+    return XALL_HOM_IDENTITY_ANCHOR;
   }
   return XALL_LEM_IDENTITY_ANCHOR;
 }
@@ -67,16 +86,32 @@ export function buildChatSystemPrompt(model: string, project?: Project): string 
 
 function readApiKey(keyPath: string): string | null {
   try {
-    if (!keyPath || !fs.existsSync(keyPath)) return null;
-    const raw = fs.readFileSync(keyPath, "utf-8").trim();
-    return raw || null;
+    if (!keyPath || !fs.lstatSync(keyPath).isFile()) return null;
+    const fd = fs.openSync(keyPath, fs.constants.O_NOFOLLOW | fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    try {
+      const info = fs.fstatSync(fd);
+      if (!info.isFile() || info.size > 8192) return null;
+      const bytes = Buffer.alloc(8192);
+      const count = fs.readSync(fd, bytes, 0, bytes.length, 0);
+      return bytes.toString("utf-8", 0, count).trim() || null;
+    } finally {
+      fs.closeSync(fd);
+    }
   } catch {
     return null;
   }
 }
 
+function safeApiText(text: string, key: string | null): string {
+  return key ? text.replaceAll(key, "[redacted]") : text;
+}
+
+function errorText(error: unknown, key: string | null): string {
+  return safeApiText(error instanceof Error ? error.message : String(error), key);
+}
+
 export interface SecretKeyResolver {
-  getKey(providerId: string): string | null;
+  getKey(providerId: string, endpoint: ProviderEndpoint): string | null;
 }
 
 /**
@@ -277,10 +312,11 @@ export class XaLLApiClient {
   }
 
   async checkHealth(settings: AppSettings): Promise<ApiHealth> {
-    const base = settings.apiUrl.replace(/\/+$/, "");
-    const key = readApiKey(settings.keyPath);
+    let key: string | null = null;
     try {
-      const hz = await fetch(`${base}/healthz`, { signal: AbortSignal.timeout(2500) });
+      const base = normalizeEndpoint(settings.apiUrl);
+      key = readApiKey(settings.keyPath);
+      const hz = await fetch(`${base}/healthz`, { redirect: "error", signal: AbortSignal.timeout(2500) });
       if (!hz.ok) {
         return {
           gatewayReachable: false,
@@ -296,10 +332,11 @@ export class XaLLApiClient {
           upstreamReachable: false,
           models: [],
           hasKey: false,
-          error: `API key not found at ${settings.keyPath}`,
+          error: "Gateway key unavailable or awaiting approval in Settings → API",
         };
       }
       const st = await fetch(`${base}/v1/status`, {
+        redirect: "error",
         headers: { "x-api-key": key },
         signal: AbortSignal.timeout(3000),
       });
@@ -337,26 +374,33 @@ export class XaLLApiClient {
     protocol: ExternalApiProtocol;
     baseUrl: string;
     apiKey?: string;
-  }): Promise<ExternalApiTestResult> {
+  }, saved?: ProviderEndpoint & { id: string; hasKey?: boolean }): Promise<ExternalApiTestResult> {
     const t0 = Date.now();
-    const base = normalizeBaseUrl(params.baseUrl, params.protocol);
-    const resolvedKey = params.apiKey?.trim() || (params.id ? this.secrets?.getKey(params.id) || "" : "");
-
+    let resolvedKey = "";
     try {
+      const base = normalizeProviderEndpoint(params.baseUrl, params.protocol);
+      resolvedKey = params.apiKey?.trim() || "";
+      if (!resolvedKey && params.id) {
+        if (!saved || params.id !== saved.id || !sameProviderOrigin({ ...params, baseUrl: base }, saved)) {
+          throw new Error("Enter a new key or use the approved provider origin and protocol");
+        }
+        resolvedKey = this.secrets?.getKey(saved.id, saved) ?? "";
+        if (saved.hasKey && !resolvedKey) throw new Error("Approve or replace this provider key before testing");
+      }
       if (params.protocol === "anthropic") {
         const headers: Record<string, string> = {
           "anthropic-version": "2023-06-01",
         };
         if (resolvedKey) headers["x-api-key"] = resolvedKey;
         const url = base.endsWith("/v1") ? `${base}/models` : `${base}/v1/models`;
-        const resp = await fetch(url, { headers, signal: AbortSignal.timeout(12_000) });
+        const resp = await fetch(url, { redirect: "error", headers, signal: AbortSignal.timeout(12_000) });
         if (!resp.ok) {
           const text = await resp.text().catch(() => `HTTP ${resp.status}`);
           return {
             ok: false,
             latencyMs: Date.now() - t0,
             models: [],
-            error: `HTTP ${resp.status}: ${text.slice(0, 220)}`,
+            error: `HTTP ${resp.status}: ${safeApiText(text, resolvedKey).slice(0, 220)}`,
           };
         }
         const json = (await resp.json()) as { data?: Array<{ id?: string }> };
@@ -372,14 +416,14 @@ export class XaLLApiClient {
         const headers: Record<string, string> = {};
         if (resolvedKey) headers["x-goog-api-key"] = resolvedKey;
         const url = `${base}/models?pageSize=100`;
-        const resp = await fetch(url, { headers, signal: AbortSignal.timeout(12_000) });
+        const resp = await fetch(url, { redirect: "error", headers, signal: AbortSignal.timeout(12_000) });
         if (!resp.ok) {
           const text = await resp.text().catch(() => `HTTP ${resp.status}`);
           return {
             ok: false,
             latencyMs: Date.now() - t0,
             models: [],
-            error: `HTTP ${resp.status}: ${text.slice(0, 220)}`,
+            error: `HTTP ${resp.status}: ${safeApiText(text, resolvedKey).slice(0, 220)}`,
           };
         }
         const json = (await resp.json()) as {
@@ -406,14 +450,14 @@ export class XaLLApiClient {
       // openai-compatible
       const headers: Record<string, string> = {};
       if (resolvedKey) headers.Authorization = `Bearer ${resolvedKey}`;
-      const resp = await fetch(`${base}/models`, { headers, signal: AbortSignal.timeout(12_000) });
+      const resp = await fetch(`${base}/models`, { redirect: "error", headers, signal: AbortSignal.timeout(12_000) });
       if (!resp.ok) {
         const text = await resp.text().catch(() => `HTTP ${resp.status}`);
         return {
           ok: false,
           latencyMs: Date.now() - t0,
           models: [],
-          error: `HTTP ${resp.status}: ${text.slice(0, 220)}`,
+          error: `HTTP ${resp.status}: ${safeApiText(text, resolvedKey).slice(0, 220)}`,
         };
       }
       const json = (await resp.json()) as { data?: Array<{ id?: string }>; models?: Array<{ id?: string; name?: string }> };
@@ -431,7 +475,7 @@ export class XaLLApiClient {
         ok: false,
         latencyMs: Date.now() - t0,
         models: [],
-        error: err instanceof Error ? err.message : String(err),
+        error: errorText(err, resolvedKey),
       };
     }
   }
@@ -511,11 +555,18 @@ export class XaLLApiClient {
     }
 
     // Default local XaLL API gateway (`/v1/messages`)
-    const base = settings.apiUrl.replace(/\/+$/, "");
+    let base: string;
+    try {
+      base = normalizeEndpoint(settings.apiUrl);
+    } catch (error) {
+      this.controllers.delete(streamId);
+      onEvent({ streamId, threadId, type: "error", error: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
     const key = readApiKey(settings.keyPath);
     if (!key) {
       this.controllers.delete(streamId);
-      const msg = `XaLL API key missing at ${settings.keyPath}. Run 'xall-api init' or update key path in Settings.`;
+      const msg = `XaLL API key unavailable. Check the gateway and key path in Settings → API.`;
       onEvent({ streamId, threadId, type: "error", error: msg });
       throw new Error(msg);
     }
@@ -539,6 +590,7 @@ export class XaLLApiClient {
       };
 
       const resp = await fetch(`${base}/v1/messages`, {
+        redirect: "error",
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -550,7 +602,7 @@ export class XaLLApiClient {
 
       if (!resp.ok || !resp.body) {
         const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
-        throw new Error(`XaLL API error (${resp.status}): ${errText.slice(0, 300)}`);
+        throw new Error(`XaLL API error (${resp.status}): ${safeApiText(errText, key).slice(0, 300)}`);
       }
 
       const hdrModel = resp.headers.get("x-xall-routed-model") || undefined;
@@ -599,9 +651,9 @@ export class XaLLApiClient {
         onEvent({ streamId, threadId, type: "done", usage: finalUsage });
         return { content: fullText, thinking: fullThinking, toolCalls: allToolCalls, routedModel };
       }
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorText(err, key);
       onEvent({ streamId, threadId, type: "error", error: message });
-      throw err;
+      throw new Error(message);
     } finally {
       this.controllers.delete(streamId);
     }
@@ -619,14 +671,16 @@ export class XaLLApiClient {
     onEvent: (ev: StreamEvent) => void;
   }): Promise<{ content: string; thinking: string; toolCalls: ToolCallRecord[]; routedModel?: string }> {
     const { streamId, threadId, provider, modelId, effort, systemPrompt, history, ctrl, onEvent } = params;
-    const base = normalizeBaseUrl(provider.baseUrl, provider.protocol);
-    const apiKey = this.secrets?.getKey(provider.id) || "";
+    let apiKey = "";
     const routedModel = `${modelId} (${provider.name})`;
     const finalUsage = { input_tokens: 0, output_tokens: 0 };
     let fullText = "";
     let fullThinking = "";
 
     try {
+      const base = normalizeProviderEndpoint(provider.baseUrl, provider.protocol);
+      apiKey = this.secrets?.getKey(provider.id, provider) || "";
+      if (provider.hasKey && !apiKey) throw new Error("Approve or replace this provider key in Settings → API");
       onEvent({ streamId, threadId, type: "routed", routedModel });
 
       if (provider.protocol === "anthropic") {
@@ -640,6 +694,7 @@ export class XaLLApiClient {
         };
         const url = base.endsWith("/v1") ? `${base}/messages` : `${base}/v1/messages`;
         const resp = await fetch(url, {
+          redirect: "error",
           method: "POST",
           headers,
           body: JSON.stringify({
@@ -653,7 +708,7 @@ export class XaLLApiClient {
         });
         if (!resp.ok || !resp.body) {
           const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
-          throw new Error(`${provider.name} API error (${resp.status}): ${errText.slice(0, 300)}`);
+          throw new Error(`${provider.name} API error (${resp.status}): ${safeApiText(errText, apiKey).slice(0, 300)}`);
         }
         await consumeSseStream(resp.body, (dataLine) => {
           if (dataLine === "[DONE]") return;
@@ -691,6 +746,7 @@ export class XaLLApiClient {
         }
         const url = `${base}/models/${encodeURIComponent(modelId)}:streamGenerateContent?alt=sse`;
         const resp = await fetch(url, {
+          redirect: "error",
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -707,7 +763,7 @@ export class XaLLApiClient {
         });
         if (!resp.ok || !resp.body) {
           const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
-          throw new Error(`${provider.name} API error (${resp.status}): ${errText.slice(0, 300)}`);
+          throw new Error(`${provider.name} API error (${resp.status}): ${safeApiText(errText, apiKey).slice(0, 300)}`);
         }
         await consumeSseStream(resp.body, (dataLine) => {
           if (dataLine === "[DONE]") return;
@@ -748,6 +804,7 @@ export class XaLLApiClient {
         };
         if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
         const resp = await fetch(`${base}/chat/completions`, {
+          redirect: "error",
           method: "POST",
           headers,
           body: JSON.stringify({
@@ -760,7 +817,7 @@ export class XaLLApiClient {
         });
         if (!resp.ok || !resp.body) {
           const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
-          throw new Error(`${provider.name} API error (${resp.status}): ${errText.slice(0, 300)}`);
+          throw new Error(`${provider.name} API error (${resp.status}): ${safeApiText(errText, apiKey).slice(0, 300)}`);
         }
         const splitter = new InlineThinkSplitter();
         await consumeSseStream(resp.body, (dataLine) => {
@@ -832,9 +889,9 @@ export class XaLLApiClient {
         onEvent({ streamId, threadId, type: "done", usage: finalUsage });
         return { content: fullText, thinking: fullThinking, toolCalls: [], routedModel };
       }
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorText(err, apiKey);
       onEvent({ streamId, threadId, type: "error", error: message });
-      throw err;
+      throw new Error(message);
     } finally {
       this.controllers.delete(streamId);
     }
@@ -874,13 +931,14 @@ export class XaLLApiClient {
       return { answer: answer || "(empty response)", thinking: thinking || undefined };
     }
 
-    const base = settings.apiUrl.replace(/\/+$/, "");
+    const base = normalizeEndpoint(settings.apiUrl);
     const key = readApiKey(settings.keyPath);
     if (!key) {
-      throw new Error(`XaLL API key missing at ${settings.keyPath}`);
+      throw new Error("Gateway key unavailable or awaiting approval in Settings → API");
     }
 
     const resp = await fetch(`${base}/v1/messages`, {
+      redirect: "error",
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -899,7 +957,7 @@ export class XaLLApiClient {
 
     if (!resp.ok) {
       const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
-      throw new Error(`XaLL API error (${resp.status}): ${errText.slice(0, 260)}`);
+      throw new Error(`XaLL API error (${resp.status}): ${safeApiText(errText, key).slice(0, 260)}`);
     }
 
     const data = (await resp.json()) as {

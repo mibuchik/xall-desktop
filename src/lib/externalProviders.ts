@@ -114,10 +114,14 @@ export function isBuiltInXaLLModel(model: string): boolean {
   return (
     !m ||
     m === "xallmi-lem" ||
+    m === "xallmi-hom" ||
     m === "xallbi-ion" ||
+    m === "xallbi-com" ||
     m === "xall-auto" ||
     m.startsWith("xallmi-lem:") ||
+    m.startsWith("xallmi-hom:") ||
     m.startsWith("xallbi-ion:") ||
+    m.startsWith("xallbi-com:") ||
     m.startsWith("xall-turbo/") ||
     m.startsWith("ollama/")
   );
@@ -168,7 +172,8 @@ export function slugifyProviderId(name: string, existingIds: ReadonlySet<string>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "")
-    .slice(0, 24);
+    .slice(0, 24)
+    .replace(/_+$/, "");
   const base = `ext_${ascii || "provider"}`;
   if (!existingIds.has(base)) return base;
   for (let i = 2; i < 1000; i++) {

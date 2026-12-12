@@ -30,20 +30,32 @@ export function ArtifactPane({
   const [viewMode, setViewMode] = useState<"preview" | "code">(canPreview ? "preview" : "code");
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [blobUrl, setBlobUrl] = useState<string>("");
+  const [previewUrl, setPreviewUrl] = useState<string>("");
 
   useEffect(() => {
     setViewMode(artifact.kind !== "code" ? "preview" : "code");
   }, [artifact.id, artifact.kind]);
 
   useEffect(() => {
-    if (!canPreview) {
-      setBlobUrl("");
-      return;
-    }
+    setPreviewUrl("");
+    if (!canPreview) return;
     const html = buildSandboxDocument(artifact, theme);
+    const bridge = window.xallDesktop;
+    if (bridge?.createArtifactPreview && bridge.releaseArtifactPreview) {
+      const release = bridge.releaseArtifactPreview;
+      let disposed = false;
+      let registered = "";
+      void bridge.createArtifactPreview(html).then((url) => {
+        if (disposed) void release(url).catch(() => {});
+        else { registered = url; setPreviewUrl(url); }
+      }).catch(() => { if (!disposed) setViewMode("code"); });
+      return () => {
+        disposed = true;
+        if (registered) void release(registered).catch(() => {});
+      };
+    }
     const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
-    setBlobUrl(url);
+    setPreviewUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [artifact, canPreview, theme]);
 
@@ -162,11 +174,13 @@ export function ArtifactPane({
       </header>
 
       <div className="artifact-body">
-        {viewMode === "preview" && canPreview && blobUrl ? (
+        {viewMode === "preview" && canPreview && previewUrl ? (
           <iframe
+            key={previewUrl}
             className="artifact-iframe"
             sandbox="allow-scripts"
-            src={blobUrl}
+            referrerPolicy="no-referrer"
+            src={previewUrl}
             title={artifact.title}
           />
         ) : (

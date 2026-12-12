@@ -1,12 +1,15 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from "electron";
+import { pathToFileURL } from "node:url";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import {
   maskApiKey,
-  normalizeBaseUrl,
+  parseExternalChatModelValue,
+  parseExternalCodeModelSpec,
   slugifyProviderId,
 } from "../src/lib/externalProviders";
+import { ARTIFACT_CSP } from "../src/lib/artifacts";
 import type {
   AppSettings,
   Attachment,
@@ -17,9 +20,11 @@ import type {
   ExternalApiTestInput,
   InitialStatePayload,
   McpServerConfig,
+  QuickPrompt,
   SkillInstallScope,
   StoreSkillItem,
 } from "../src/lib/types";
+import { normalizeEndpoint, normalizeProviderEndpoint, providerOrigin, sameProviderOrigin } from "./endpoints";
 import { XaLLApiClient } from "./apiClient";
 import {
   CodeAgentRunner,
@@ -37,6 +42,12 @@ import { McpHost } from "./mcpHost";
 import { ProviderSecretsStore, syncExternalProvidersToXallConfig } from "./providerSecrets";
 import { SkillStoreClient } from "./skillStore";
 import { DesktopStore } from "./store";
+import { canonicalWorkspace } from "./workspacePolicy";
+import { allowFrameNavigation, assertWindowSender } from "./windowSecurity";
+
+const ARTIFACT_SCHEME = "xall-artifact";
+protocol.registerSchemesAsPrivileged([{ scheme: ARTIFACT_SCHEME, privileges: { standard: true, secure: true } }]);
+const artifactPreviews = new Map<string, string>();
 
 // Native Wayland rendering on Linux (Niri / Sway / Hyprland / GNOME)
 if (process.platform === "linux") {
@@ -44,7 +55,7 @@ if (process.platform === "linux") {
   app.commandLine.appendSwitch("enable-features", "UseOzonePlatform,WaylandWindowDecorations");
 }
 
-const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
+const isDev = !app.isPackaged && Boolean(process.env.VITE_DEV_SERVER_URL);
 const isSmokeTest = process.argv.includes("--smoke-exit");
 const startedQuick = process.argv.includes("--quick");
 
@@ -61,7 +72,9 @@ let mainWindow: BrowserWindow | null = null;
 let quickWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
-let pendingQuickPrompt: { prompt: string; model: string; effort: EffortLevel } | null = null;
+let pendingQuickPrompt: QuickPrompt | null = null;
+const approvedCodeRoots = new Set<string>();
+const EFFORTS: readonly EffortLevel[] = ["ultra_low", "low", "advanced", "high", "mega", "ultra", "over_ultra"];
 
 function appRoot(): string {
   return path.resolve(__dirname, "..");
@@ -71,33 +84,103 @@ function brandIconPath(size: 64 | 192 | 512 = 512): string {
   return path.join(appRoot(), "assets", "brand", "png", `xall-icon-${size}.png`);
 }
 
-function preloadPath(): string {
-  return path.join(__dirname, "preload.cjs");
-}
-
 function rendererUrl(query?: string): string {
-  if (isDev && process.env.VITE_DEV_SERVER_URL) {
-    return query ? `${process.env.VITE_DEV_SERVER_URL}?${query}` : process.env.VITE_DEV_SERVER_URL;
-  }
-  const indexHtml = path.join(appRoot(), "dist", "index.html");
-  const fileUrl = new URL(`file://${indexHtml}`);
-  if (query) fileUrl.search = query;
-  return fileUrl.toString();
+  const url = isDev && process.env.VITE_DEV_SERVER_URL
+    ? new URL(process.env.VITE_DEV_SERVER_URL)
+    : pathToFileURL(path.join(appRoot(), "dist", "index.html"));
+  if (query) url.search = query;
+  return url.href;
 }
 
-function hardenWebContents(win: BrowserWindow): void {
-  win.webContents.on("will-navigate", (event, url) => {
-    const allowedPrefix = isDev && process.env.VITE_DEV_SERVER_URL ? process.env.VITE_DEV_SERVER_URL : "file://";
-    if (!url.startsWith(allowedPrefix)) {
+function hardenWebContents(win: BrowserWindow, expectedUrl: string, allowPreview: boolean): void {
+  win.webContents.on("will-navigate", (event) => {
+    if (event.url !== expectedUrl) event.preventDefault();
+  });
+  win.webContents.on("will-frame-navigate", (event) => {
+    if (!allowFrameNavigation(event, win.webContents.mainFrame, expectedUrl, (url) => allowPreview && artifactPreviews.has(url))) {
       event.preventDefault();
     }
   });
+  win.webContents.on("will-redirect", (event) => {
+    if (!event.isMainFrame || event.url !== expectedUrl) event.preventDefault();
+  });
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) {
-      void shell.openExternal(url);
-    }
+    if (allowPreview && /^https?:\/\//i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
+}
+
+function assertMainSender(event: IpcMainInvokeEvent): void {
+  assertWindowSender(event, mainWindow?.webContents, rendererUrl());
+}
+
+function handleMain<Args extends unknown[], Result>(
+  channel: string,
+  handler: (event: IpcMainInvokeEvent, ...args: Args) => Result,
+): void {
+  ipcMain.handle(channel, (event, ...args: Args) => {
+    assertMainSender(event);
+    return handler(event, ...args);
+  });
+}
+
+function handleQuick<Args extends unknown[], Result>(
+  channel: string,
+  handler: (...args: Args) => Result,
+): void {
+  ipcMain.handle(channel, (event, ...args: Args) => {
+    assertWindowSender(event, quickWindow?.webContents, rendererUrl("mode=quick"));
+    return handler(...args);
+  });
+}
+
+async function requireApproval(action: string, detail: string): Promise<void> {
+  const owner = mainWindow;
+  if (!owner || owner.isDestroyed()) throw new Error("Main window is unavailable");
+  const { response } = await dialog.showMessageBox(owner, {
+    type: "warning", title: "XaLL Desktop", message: action, detail,
+    buttons: ["Cancel", "Allow"], defaultId: 0, cancelId: 0, noLink: true,
+  });
+  if (response !== 1 || isQuitting || owner.isDestroyed() || owner !== mainWindow ||
+      owner.webContents.mainFrame.url !== rendererUrl()) throw new Error("Approval declined");
+}
+
+async function approveMcpLaunch(name: string, cfg: McpServerConfig): Promise<boolean> {
+  try {
+    await requireApproval("Launch this MCP server?", [
+      `Server: ${name}`,
+      `Executable: ${cfg.command}`,
+      `Arguments: ${JSON.stringify(cfg.args ?? [])}`,
+      `Configured environment variables: ${Object.keys(cfg.env ?? {}).join(", ") || "none"}`,
+      "The executable runs with your local user permissions.",
+    ].join("\n"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function approveLegacyProvider(provider: ExternalApiProvider): Promise<void> {
+  if (!providerSecrets.needsBinding(provider.id)) return;
+  await requireApproval("Approve the destination for this saved API key?", [
+    provider.name, providerOrigin(provider), provider.protocol,
+    "This approval applies only to this provider and origin.",
+  ].join("\n"));
+  if (store.getExternalProvider(provider.id) !== provider) throw new Error("Provider changed during approval");
+  if (providerSecrets.needsBinding(provider.id)) providerSecrets.bindKey(provider.id, provider);
+}
+
+function savedProviderForModel(model: string): ExternalApiProvider | undefined {
+  const chatModel = parseExternalChatModelValue(model);
+  const provider = chatModel
+    ? store.getExternalProvider(chatModel.providerId)
+    : parseExternalCodeModelSpec(model, store.listExternalProviders())?.provider;
+  return provider?.enabled ? provider : undefined;
+}
+
+function optionalActiveWorkspace(requested?: string): string | undefined {
+  if (!requested && !store.getSettings().workspaceDir) return undefined;
+  return store.requireActiveWorkspace(requested || undefined);
 }
 
 function createMainWindow(): BrowserWindow {
@@ -120,7 +203,7 @@ function createMainWindow(): BrowserWindow {
     show: false,
     icon: fs.existsSync(iconFile) ? iconFile : undefined,
     webPreferences: {
-      preload: preloadPath(),
+      preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -129,7 +212,7 @@ function createMainWindow(): BrowserWindow {
     },
   });
 
-  hardenWebContents(win);
+  hardenWebContents(win, rendererUrl(), true);
   win.once("ready-to-show", () => {
     win.show();
     if (pendingQuickPrompt) {
@@ -139,6 +222,8 @@ function createMainWindow(): BrowserWindow {
   });
   win.on("closed", () => {
     mainWindow = null;
+    approvedCodeRoots.clear();
+    artifactPreviews.clear();
   });
 
   void win.loadURL(rendererUrl());
@@ -171,7 +256,7 @@ function createQuickWindow(): BrowserWindow {
     title: "XaLL Quick Entry",
     icon: fs.existsSync(iconFile) ? iconFile : undefined,
     webPreferences: {
-      preload: preloadPath(),
+      preload: path.join(__dirname, "preloadQuick.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -179,7 +264,7 @@ function createQuickWindow(): BrowserWindow {
     },
   });
 
-  hardenWebContents(win);
+  hardenWebContents(win, rendererUrl("mode=quick"), false);
   win.once("ready-to-show", () => {
     win.center();
     win.show();
@@ -227,8 +312,7 @@ function setupTray(): void {
 }
 
 function registerIpcHandlers(): void {
-  ipcMain.handle("app:get-initial-state", (event): InitialStatePayload => {
-    const isQuick = Boolean(quickWindow && event.sender === quickWindow.webContents);
+  handleMain("app:get-initial-state", (): InitialStatePayload => {
     let threads = store.listThreads();
     if (threads.length === 0) {
       store.createThread();
@@ -244,17 +328,42 @@ function registerIpcHandlers(): void {
       codeSessions,
       projects: store.listProjects(),
       settings: store.getSettings(),
-      isQuickMode: isQuick,
+      isQuickMode: false,
     };
   });
 
-  ipcMain.handle("app:get-api-health", () => apiClient.checkHealth(store.getSettings()));
+  handleMain("app:get-api-health", () => apiClient.checkHealth(store.getGatewaySettings()));
 
-  ipcMain.handle("app:save-settings", (_ev, patch: Partial<AppSettings>) => store.updateSettings(patch));
+  handleMain("app:save-settings", async (event, patch: Partial<AppSettings>) => {
+    const current = store.getSettings();
+    const safe: Partial<AppSettings> = {};
+    if (patch.theme && ["warm-charcoal", "linear-graphite", "warm-paper", "system"].includes(patch.theme)) safe.theme = patch.theme;
+    if (patch.language === "ru" || patch.language === "en") safe.language = patch.language;
+    if (typeof patch.defaultModel === "string" && patch.defaultModel.length <= 512) safe.defaultModel = patch.defaultModel;
+    if (patch.defaultEffort && EFFORTS.includes(patch.defaultEffort)) safe.defaultEffort = patch.defaultEffort;
+    if (typeof patch.megaThink === "boolean") safe.megaThink = patch.megaThink;
+    if (typeof patch.skillsRegistryRepo === "string") safe.skillsRegistryRepo = patch.skillsRegistryRepo;
+    if (typeof patch.skillsRegistryBranch === "string") safe.skillsRegistryBranch = patch.skillsRegistryBranch;
+    if (patch.apiUrl !== undefined || patch.keyPath !== undefined) {
+      const apiUrl = normalizeEndpoint(patch.apiUrl ?? current.apiUrl);
+      const keyPath = (patch.keyPath ?? current.keyPath).trim();
+      if (keyPath && (!path.isAbsolute(keyPath) || /[\x00-\x1f\x7f]/.test(keyPath))) throw new Error("Use an absolute gateway key file path");
+      if (keyPath && !store.hasGatewayApproval(apiUrl, keyPath)) {
+        await requireApproval("Allow this gateway to read and use the selected key file?", `${new URL(apiUrl).origin}\nKey file: ${keyPath}`);
+        assertMainSender(event);
+        const latest = store.getSettings();
+        if (latest.apiUrl !== current.apiUrl || latest.keyPath !== current.keyPath) throw new Error("Gateway settings changed during approval");
+        store.saveGatewayApproval(apiUrl, keyPath);
+      }
+      safe.apiUrl = apiUrl;
+      safe.keyPath = keyPath;
+    }
+    return store.updateSettings(safe);
+  });
 
-  ipcMain.handle("providers:list", () => store.listExternalProviders());
+  handleMain("providers:list", () => store.listExternalProviders());
 
-  ipcMain.handle("providers:save", (_ev, input: ExternalApiProviderInput): ExternalApiProvider[] => {
+  handleMain("providers:save", async (event, input: ExternalApiProviderInput): Promise<ExternalApiProvider[]> => {
     const existingList = store.listExternalProviders();
     const existing = input.id ? existingList.find((p) => p.id === input.id) : undefined;
     const id = existing
@@ -268,32 +377,33 @@ function registerIpcHandlers(): void {
       new Set((input.models || []).map((m) => m.trim()).filter(Boolean)),
     );
 
-    let hasKey = existing?.hasKey ?? false;
+    const endpoint = { protocol: input.protocol, baseUrl: normalizeProviderEndpoint(input.baseUrl, input.protocol) };
+    const cleanKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
+    let hasKey = providerSecrets.hasStoredKey(id);
     let keyHint = existing?.keyHint;
-
-    if (input.clearApiKey) {
+    if (input.clearApiKey === true) {
       providerSecrets.deleteKey(id);
       hasKey = false;
       keyHint = undefined;
-    } else if (typeof input.apiKey === "string" && input.apiKey.trim()) {
-      const cleanKey = input.apiKey.trim();
-      providerSecrets.setKey(id, cleanKey);
+    } else if (cleanKey) {
+      providerSecrets.setKey(id, cleanKey, endpoint);
       hasKey = true;
       keyHint = maskApiKey(cleanKey);
-    } else {
-      // Re-verify secret existence on disk
-      const storedKey = providerSecrets.getKey(id);
-      hasKey = Boolean(storedKey);
-      if (storedKey && !keyHint) keyHint = maskApiKey(storedKey);
+    } else if (hasKey) {
+      if (!existing || !sameProviderOrigin(existing, endpoint)) {
+        throw new Error("Enter a new key or clear the saved key before changing provider origin or protocol");
+      }
+      await approveLegacyProvider(existing);
+      assertMainSender(event);
+      if (store.getExternalProvider(id) !== existing) throw new Error("Provider changed during approval");
     }
 
     const record: ExternalApiProvider = {
       id,
       name: input.name.trim() || "Custom API",
-      protocol: input.protocol,
-      baseUrl: normalizeBaseUrl(input.baseUrl, input.protocol),
+      ...endpoint,
       models: cleanModels,
-      enabled: input.enabled ?? existing?.enabled ?? true,
+      enabled: typeof input.enabled === "boolean" ? input.enabled : existing?.enabled ?? true,
       hasKey,
       keyHint,
       createdAt: existing?.createdAt ?? now,
@@ -309,7 +419,7 @@ function registerIpcHandlers(): void {
     return next;
   });
 
-  ipcMain.handle("providers:delete", (_ev, providerId: string): ExternalApiProvider[] => {
+  handleMain("providers:delete", (_ev, providerId: string): ExternalApiProvider[] => {
     providerSecrets.deleteKey(providerId);
     const next = store.deleteExternalProvider(providerId);
     try {
@@ -320,37 +430,48 @@ function registerIpcHandlers(): void {
     return next;
   });
 
-  ipcMain.handle("providers:test", (_ev, input: ExternalApiTestInput) =>
-    apiClient.testExternalProvider(input),
-  );
+  handleMain("providers:test", async (event, input: ExternalApiTestInput) => {
+    const saved = input.id ? store.getExternalProvider(input.id) : undefined;
+    try {
+      if (!input.apiKey?.trim() && saved && sameProviderOrigin(input, saved)) await approveLegacyProvider(saved);
+      assertMainSender(event);
+      if (saved && store.getExternalProvider(saved.id) !== saved) throw new Error("Provider changed during approval");
+      return await apiClient.testExternalProvider(input, saved);
+    } catch (error) {
+      return { ok: false, latencyMs: 0, models: [], error: error instanceof Error ? error.message : String(error) };
+    }
+  });
 
-  ipcMain.handle(
+  handleMain(
     "thread:create",
     (_ev, opts?: { projectId?: string | null; title?: string; model?: string; effort?: EffortLevel }) =>
       store.createThread(opts),
   );
-  ipcMain.handle("thread:update", (_ev, threadId: string, patch) => store.updateThread(threadId, patch));
-  ipcMain.handle("thread:delete", (_ev, threadId: string) => store.deleteThread(threadId));
-  ipcMain.handle(
+  handleMain("thread:update", (_ev, threadId: string, patch: Parameters<DesktopStore["updateThread"]>[1]) => store.updateThread(threadId, patch));
+  handleMain("thread:delete", (_ev, threadId: string) => store.deleteThread(threadId));
+  handleMain(
     "thread:delete-artifact",
     (_ev, threadId: string, messageId: string, artifactId: string) =>
       store.deleteThreadArtifact(threadId, messageId, artifactId),
   );
 
-  ipcMain.handle("code-session:create", (_ev, opts) => store.createCodeSession(opts));
-  ipcMain.handle("code-session:update", (_ev, sessionId: string, patch) =>
-    store.updateCodeSession(sessionId, patch),
+  handleMain("code-session:create", (_ev, opts?: Parameters<DesktopStore["createCodeSession"]>[0]) =>
+    store.createCodeSession(opts ? { ...opts, workspaceDir: opts.workspaceDir ? store.requireActiveWorkspace(opts.workspaceDir) : undefined } : undefined));
+  handleMain("code-session:update", (_ev, sessionId: string, patch: Parameters<DesktopStore["updateCodeSession"]>[1]) =>
+    store.updateCodeSession(sessionId, patch.workspaceDir && patch.workspaceDir !== store.getCodeSession(sessionId)?.workspaceDir
+      ? { ...patch, workspaceDir: store.requireActiveWorkspace(patch.workspaceDir) }
+      : patch),
   );
-  ipcMain.handle("code-session:delete", (_ev, sessionId: string) => store.deleteCodeSession(sessionId));
+  handleMain("code-session:delete", (_ev, sessionId: string) => store.deleteCodeSession(sessionId));
 
-  ipcMain.handle("project:create", (_ev, input: { name: string; description: string; systemPrompt: string }) =>
+  handleMain("project:create", (_ev, input: { name: string; description: string; systemPrompt: string }) =>
     store.createProject(input),
   );
-  ipcMain.handle("project:update", (_ev, projectId: string, patch) => store.updateProject(projectId, patch));
-  ipcMain.handle("project:delete", (_ev, projectId: string) => store.deleteProject(projectId));
+  handleMain("project:update", (_ev, projectId: string, patch: Parameters<DesktopStore["updateProject"]>[1]) => store.updateProject(projectId, patch));
+  handleMain("project:delete", (_ev, projectId: string) => store.deleteProject(projectId));
 
-  ipcMain.handle("project:pick-files", async (_ev, projectId: string) => {
-    const owner = mainWindow || BrowserWindow.getFocusedWindow() || undefined;
+  handleMain("project:pick-files", async (event, projectId: string) => {
+    const owner = mainWindow ?? undefined;
     const openOpts: Electron.OpenDialogOptions = {
       title: "Attach Project Knowledge Files",
       properties: ["openFile", "multiSelections"],
@@ -386,8 +507,9 @@ function registerIpcHandlers(): void {
     };
     const res = owner ? await dialog.showOpenDialog(owner, openOpts) : await dialog.showOpenDialog(openOpts);
     if (res.canceled || res.filePaths.length === 0) return store.getProject(projectId) || null;
+    assertMainSender(event);
     const files = res.filePaths.map((fp) => {
-      const { content } = readSafeFile(fp, 128_000);
+      const { content } = readSafeFile(canonicalWorkspace(path.dirname(fp)), path.basename(fp), 128_000);
       return {
         name: path.basename(fp),
         path: fp,
@@ -398,11 +520,11 @@ function registerIpcHandlers(): void {
     return store.addProjectFiles(projectId, files);
   });
 
-  ipcMain.handle("project:remove-file", (_ev, projectId: string, fileId: string) =>
+  handleMain("project:remove-file", (_ev, projectId: string, fileId: string) =>
     store.removeProjectFile(projectId, fileId),
   );
 
-  ipcMain.handle(
+  handleMain(
     "chat:send",
     async (
       event,
@@ -423,6 +545,11 @@ function registerIpcHandlers(): void {
       const model = params.model || thread.model;
       const effort = params.effort || thread.effort;
       const megaThink = params.megaThink ?? thread.megaThink;
+      const provider = savedProviderForModel(model);
+      if (provider) {
+        try { await approveLegacyProvider(provider); } catch { /* An unbound key remains unavailable. */ }
+      }
+      assertMainSender(event);
       store.updateThread(thread.id, { model, effort, megaThink });
 
       const userMessage: ChatMessage = {
@@ -448,7 +575,7 @@ function registerIpcHandlers(): void {
 
       const streamId = `str_${crypto.randomBytes(6).toString("hex")}`;
       const project = thread.projectId ? store.getProject(thread.projectId) : undefined;
-      const settings = store.getSettings();
+      const settings = store.getGatewaySettings();
       const sender = event.sender;
 
       let thinkingStartedAt: number | null = null;
@@ -498,13 +625,23 @@ function registerIpcHandlers(): void {
     },
   );
 
-  ipcMain.handle("chat:stop", (_ev, streamId: string) => {
+  handleMain("chat:stop", (_ev, streamId: string) => {
     apiClient.stopStream(streamId);
   });
 
-  ipcMain.handle(
+  handleQuick("quick:appearance", () => {
+    const { theme, language, defaultModel, defaultEffort } = store.getSettings();
+    return { theme, language, defaultModel, defaultEffort };
+  });
+  handleQuick(
     "quick:promote",
-    (_ev, payload: { prompt: string; model: string; effort: EffortLevel }) => {
+    (input: QuickPrompt) => {
+      if (!input || typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 100_000 ||
+          typeof input.model !== "string" || input.model.length > 512 ||
+          !EFFORTS.includes(input.effort)) {
+        throw new Error("Invalid Quick Entry prompt");
+      }
+      const payload: QuickPrompt = { prompt: input.prompt, model: input.model, effort: input.effort };
       if (quickWindow && !quickWindow.isDestroyed()) {
         quickWindow.hide();
       }
@@ -520,50 +657,63 @@ function registerIpcHandlers(): void {
     },
   );
 
-  ipcMain.handle("quick:close", () => {
+  handleQuick("quick:close", () => {
     if (quickWindow && !quickWindow.isDestroyed()) {
       quickWindow.hide();
     }
   });
 
-  ipcMain.handle("artifact:save-file", async (_ev, defaultName: string, content: string) => {
-    const owner = mainWindow || BrowserWindow.getFocusedWindow() || undefined;
+  handleMain("artifact:preview", (_event, html: string) => {
+    if (typeof html !== "string" || Buffer.byteLength(html) > 2_000_000) throw new Error("Artifact is too large to preview");
+    if (artifactPreviews.size >= 8) {
+      const oldest = artifactPreviews.keys().next().value;
+      if (oldest) artifactPreviews.delete(oldest);
+    }
+    const url = `${ARTIFACT_SCHEME}://preview/${crypto.randomUUID()}`;
+    artifactPreviews.set(url, html);
+    return url;
+  });
+  handleMain("artifact:release-preview", (_event, url: string) => { artifactPreviews.delete(url); });
+
+  handleMain("artifact:save-file", async (event, defaultName: string, content: string) => {
+    const owner = mainWindow ?? undefined;
     const saveOpts: Electron.SaveDialogOptions = {
       title: "Save Artifact",
       defaultPath: defaultName,
     };
     const res = owner ? await dialog.showSaveDialog(owner, saveOpts) : await dialog.showSaveDialog(saveOpts);
     if (res.canceled || !res.filePath) return null;
+    assertMainSender(event);
     fs.writeFileSync(res.filePath, content, "utf-8");
     return res.filePath;
   });
 
-  ipcMain.handle("mcp:list", () => ({
+  handleMain("mcp:list", () => ({
     configPath: mcpHost.configPath,
     servers: mcpHost.listStatus(),
   }));
-  ipcMain.handle("mcp:save", (_ev, name: string, cfg: McpServerConfig) => mcpHost.upsertServer(name, cfg));
-  ipcMain.handle("mcp:remove", (_ev, name: string) => mcpHost.removeServer(name));
-  ipcMain.handle("mcp:reload", () => mcpHost.reloadAll());
+  handleMain("mcp:save", (_ev, name: string, cfg: McpServerConfig) => mcpHost.upsertServer(name, cfg, approveMcpLaunch));
+  handleMain("mcp:remove", (_ev, name: string) => mcpHost.removeServer(name));
+  handleMain("mcp:reload", () => mcpHost.reloadAll(approveMcpLaunch));
 
-  ipcMain.handle("code:pick-dir", async () => {
-    const owner = mainWindow || BrowserWindow.getFocusedWindow() || undefined;
+  handleMain("code:pick-dir", async (event) => {
+    const owner = mainWindow ?? undefined;
     const dirOpts: Electron.OpenDialogOptions = {
       title: "Select Project Folder",
       properties: ["openDirectory"],
     };
     const res = owner ? await dialog.showOpenDialog(owner, dirOpts) : await dialog.showOpenDialog(dirOpts);
     if (res.canceled || res.filePaths.length === 0) return null;
-    const dir = res.filePaths[0];
-    store.updateSettings({ workspaceDir: dir });
-    return dir;
+    assertMainSender(event);
+    return store.selectWorkspace(res.filePaths[0]);
   });
+  handleMain("code:activate-dir", (_ev, dir: string) => store.activateWorkspace(dir));
 
-  ipcMain.handle("code:tree", (_ev, dir: string) => (dir ? readDirectoryTree(dir) : []));
-  ipcMain.handle("code:read-file", (_ev, filePath: string) => readSafeFile(filePath));
-  ipcMain.handle("code:git", (_ev, dir: string) =>
+  handleMain("code:tree", (_ev, dir: string) => (dir ? readDirectoryTree(store.requireActiveWorkspace(dir)) : []));
+  handleMain("code:read-file", (_ev, filePath: string) => readSafeFile(store.requireActiveWorkspace(), filePath));
+  handleMain("code:git", (_ev, dir: string) =>
     dir
-      ? inspectWorkspaceGit(dir, snapshotTracker)
+      ? inspectWorkspaceGit(store.requireActiveWorkspace(dir), snapshotTracker)
       : {
           isGitRepo: false,
           mode: "snapshot" as const,
@@ -576,18 +726,18 @@ function registerIpcHandlers(): void {
           canInitGit: false,
         },
   );
-  ipcMain.handle("code:discard-file", (_ev, dir: string, relPath: string) =>
-    discardWorkspaceFile(dir, relPath, snapshotTracker),
+  handleMain("code:discard-file", (_ev, dir: string, relPath: string) =>
+    discardWorkspaceFile(store.requireActiveWorkspace(dir), relPath, snapshotTracker),
   );
-  ipcMain.handle("code:reset-baseline", (_ev, dir: string) => {
-    snapshotTracker.resetBaseline(dir);
-    return inspectWorkspaceGit(dir, snapshotTracker);
+  handleMain("code:reset-baseline", (_ev, dir: string) => {
+    snapshotTracker.resetBaseline(store.requireActiveWorkspace(dir));
+    return inspectWorkspaceGit(store.requireActiveWorkspace(dir), snapshotTracker);
   });
-  ipcMain.handle("code:init-git", (_ev, dir: string) => initWorkspaceGit(dir, snapshotTracker));
+  handleMain("code:init-git", (_ev, dir: string) => initWorkspaceGit(store.requireActiveWorkspace(dir), snapshotTracker));
 
-  ipcMain.handle(
+  handleMain(
     "code:run",
-    (
+    async (
       event,
       params: {
         dir: string;
@@ -601,25 +751,35 @@ function registerIpcHandlers(): void {
         worktree?: boolean;
       },
     ) => {
-      if (params.files && params.files.length > 0) {
-        snapshotTracker.trackFiles(params.dir, params.files);
-      } else {
-        snapshotTracker.ensureBaseline(params.dir);
+      const dir = store.requireActiveWorkspace(params.dir);
+      if (typeof params.prompt !== "string" || !params.prompt.trim() || params.prompt.length > 100_000 || params.prompt.includes("\0") ||
+          typeof params.modelSpec !== "string" || !/^[A-Za-z0-9][^\s\x00-\x1f\x7f]{0,511}$/.test(params.modelSpec) ||
+          !EFFORTS.includes(params.effort) || (params.sessionId != null && !/^[A-Za-z0-9][a-zA-Z0-9_-]{0,255}$/.test(params.sessionId)) ||
+          (params.files != null && (!Array.isArray(params.files) || params.files.length > 128 || params.files.some((file) => typeof file !== "string" || file.length > 4096)))) {
+        throw new Error("Invalid Code agent request");
       }
+      if (!approvedCodeRoots.has(dir)) {
+        await requireApproval("Allow the Code agent to run in this workspace?", `${dir}\nThe local CLI can run commands with your user permissions. This approval lasts until you close the main window.`);
+        assertMainSender(event);
+        store.requireActiveWorkspace(dir);
+        approvedCodeRoots.add(dir);
+      }
+      const provider = savedProviderForModel(params.modelSpec);
+      if (provider) await approveLegacyProvider(provider);
+      assertMainSender(event);
+      store.requireActiveWorkspace(dir);
+      if (params.files?.length) snapshotTracker.trackFiles(dir, params.files);
+      else snapshotTracker.ensureBaseline(dir);
       const runId = `run_${crypto.randomBytes(6).toString("hex")}`;
       const sender = event.sender;
       const extProviders = store.listExternalProviders();
-      if (extProviders.some((p) => p.enabled)) {
-        try {
-          syncExternalProvidersToXallConfig(extProviders);
-        } catch {
-          // Best-effort sync before CLI invocation
-        }
-      }
+      const extraEnv = providerSecrets.buildCodeEnvOverrides(extProviders, params.modelSpec);
+      if (provider) syncExternalProvidersToXallConfig(extProviders);
       codeRunner.startRun({
-        runId,
         ...params,
-        extraEnv: providerSecrets.buildCodeEnvOverrides(extProviders),
+        runId,
+        dir,
+        extraEnv,
         onEvent: (ev) => {
           if (!sender.isDestroyed()) {
             sender.send("code:run-event", ev);
@@ -629,16 +789,26 @@ function registerIpcHandlers(): void {
       return { runId };
     },
   );
-  ipcMain.handle("code:stop", (_ev, runId: string) => {
+  handleMain("code:stop", (_ev, runId: string) => {
     codeRunner.stopRun(runId);
   });
 
-  ipcMain.handle("code:shell-run", (event, params: { dir: string; command: string }) => {
+  handleMain("code:shell-run", async (event, params: { dir: string; command: string }) => {
+    const dir = store.requireActiveWorkspace(params.dir);
+    if (typeof params.command !== "string" || !params.command.trim() || params.command.length > 4096 ||
+        /[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(params.command)) throw new Error("Invalid shell command");
+    try {
+      await requireApproval("Run this shell command?", `Workspace: ${dir}\n\n${params.command}`);
+    } catch {
+      return { taskId: null };
+    }
+    assertMainSender(event);
+    store.requireActiveWorkspace(dir);
     const taskId = `sh_${crypto.randomBytes(6).toString("hex")}`;
     const sender = event.sender;
     shellRunner.startCommand({
       taskId,
-      dir: params.dir,
+      dir,
       command: params.command,
       onEvent: (ev) => {
         if (!sender.isDestroyed()) {
@@ -648,38 +818,43 @@ function registerIpcHandlers(): void {
     });
     return { taskId };
   });
-  ipcMain.handle("code:shell-stop", (_ev, taskId: string) => {
+  handleMain("code:shell-stop", (_ev, taskId: string) => {
     shellRunner.stopCommand(taskId);
   });
 
-  ipcMain.handle("code:list-artifacts", (_ev, dir: string) => {
-    if (!dir) return [];
-    return store.listWorkspaceNotes(dir);
+  handleMain("code:list-artifacts", (_ev, dir: string) => {
+    return store.listWorkspaceNotes(dir ? store.requireActiveWorkspace(dir) : "__global__");
   });
-  ipcMain.handle("code:save-note", (_ev, dir: string, title: string, content: string) =>
-    store.addWorkspaceNote(dir, title, content),
+  handleMain("code:save-note", (_ev, dir: string, title: string, content: string) =>
+    store.addWorkspaceNote(dir === "__global__" ? dir : store.requireActiveWorkspace(dir), title, content),
   );
-  ipcMain.handle("code:delete-note", (_ev, id: string) => store.deleteWorkspaceNote(id));
+  handleMain("code:delete-note", (_ev, id: string, dir?: string) =>
+    store.deleteWorkspaceNote(id, dir === "__global__" ? dir : store.requireActiveWorkspace(dir)));
 
-  ipcMain.handle("code:side-list", (_ev, dir: string) => store.listSideQuestions(dir));
-  ipcMain.handle("code:side-delete", (_ev, id: string) => store.deleteSideQuestion(id));
-  ipcMain.handle(
+  handleMain("code:side-list", (_ev, dir: string) => (dir ? store.listSideQuestions(store.requireActiveWorkspace(dir)) : []));
+  handleMain("code:side-delete", (_ev, id: string) => store.deleteSideQuestion(id, store.requireActiveWorkspace()));
+  handleMain(
     "code:side-ask",
-    async (_ev, params: { dir: string; prompt: string; model?: string }) => {
-      const settings = store.getSettings();
+    async (event, params: { dir: string; prompt: string; model?: string }) => {
+      const dir = store.requireActiveWorkspace(params.dir);
+      const settings = store.getGatewaySettings();
       const model = params.model || settings.defaultModel;
       const id = `sq_${crypto.randomBytes(6).toString("hex")}`;
       const title = params.prompt.trim().replace(/\s+/g, " ").slice(0, 56) || "Side question";
       try {
+        const provider = savedProviderForModel(model);
+        if (provider) await approveLegacyProvider(provider);
+        assertMainSender(event);
+        store.requireActiveWorkspace(dir);
         const res = await apiClient.askQuickQuestion({
           settings,
           model,
           prompt: params.prompt,
-          workspaceDir: params.dir,
+          workspaceDir: dir,
         });
         return store.upsertSideQuestion({
           id,
-          workspaceDir: params.dir,
+          workspaceDir: dir,
           title,
           prompt: params.prompt,
           answer: res.answer,
@@ -692,7 +867,7 @@ function registerIpcHandlers(): void {
         const msg = err instanceof Error ? err.message : String(err);
         return store.upsertSideQuestion({
           id,
-          workspaceDir: params.dir,
+          workspaceDir: dir,
           title,
           prompt: params.prompt,
           answer: `Error: ${msg}`,
@@ -704,16 +879,16 @@ function registerIpcHandlers(): void {
     },
   );
 
-  ipcMain.handle("skills:list", (_ev, workspaceDir?: string) => {
-    const dir = workspaceDir || store.getSettings().workspaceDir || undefined;
+  handleMain("skills:list", (_ev, workspaceDir?: string) => {
+    const dir = optionalActiveWorkspace(workspaceDir);
     return listInstalledSkills(dir);
   });
-  ipcMain.handle("skills:read", (_ev, skillId: string, workspaceDir?: string) => {
-    const dir = workspaceDir || store.getSettings().workspaceDir || undefined;
+  handleMain("skills:read", (_ev, skillId: string, workspaceDir?: string) => {
+    const dir = optionalActiveWorkspace(workspaceDir);
     return readSkillContent(skillId, dir);
   });
 
-  ipcMain.handle("store:fetch", async (_ev, opts?: { force?: boolean }) => {
+  handleMain("store:fetch", async (_ev, opts?: { force?: boolean }) => {
     const settings = store.getSettings();
     return await skillStore.fetchMarketplace({
       repo: settings.skillsRegistryRepo,
@@ -722,7 +897,7 @@ function registerIpcHandlers(): void {
     });
   });
 
-  ipcMain.handle("store:preview", async (_ev, skillPath: string) => {
+  handleMain("store:preview", async (_ev, skillPath: string) => {
     const settings = store.getSettings();
     return await skillStore.previewSkill({
       repo: settings.skillsRegistryRepo,
@@ -731,36 +906,38 @@ function registerIpcHandlers(): void {
     });
   });
 
-  ipcMain.handle(
+  handleMain(
     "store:install",
     async (
-      _ev,
+      event,
       params: { skill: StoreSkillItem; scope: SkillInstallScope; workspaceDir?: string },
     ) => {
-      const settings = store.getSettings();
-      return await skillStore.installSkill({
-        repo: settings.skillsRegistryRepo,
-        branch: settings.skillsRegistryBranch,
-        skill: params.skill,
-        scope: params.scope,
-        workspaceDir: params.workspaceDir || settings.workspaceDir,
-      });
+      const { skillsRegistryRepo: repo, skillsRegistryBranch: branch } = store.getSettings();
+      try {
+        const workspaceDir = params.scope === "repo" ? store.requireActiveWorkspace(params.workspaceDir) : undefined;
+        const catalog = await skillStore.fetchMarketplace({ repo, branch });
+        const skill = catalog.skills.find((item) => item.id === params.skill.id);
+        if (!skill) throw new Error("Skill is not in the configured marketplace");
+        assertMainSender(event);
+        if (workspaceDir) store.requireActiveWorkspace(workspaceDir);
+        return await skillStore.installSkill({ repo, branch, skill, scope: params.scope, workspaceDir });
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
     },
   );
 
-  ipcMain.handle(
+  handleMain(
     "store:uninstall",
-    (_ev, params: { skillId: string; scope: SkillInstallScope; workspaceDir?: string }) => {
-      const settings = store.getSettings();
-      return skillStore.uninstallSkill({
+    (_ev, params: { skillId: string; scope: SkillInstallScope; workspaceDir?: string }) =>
+      skillStore.uninstallSkill({
         skillId: params.skillId,
         scope: params.scope,
-        workspaceDir: params.workspaceDir || settings.workspaceDir,
-      });
-    },
+        workspaceDir: params.scope === "repo" ? store.requireActiveWorkspace(params.workspaceDir) : undefined,
+      }),
   );
 
-  ipcMain.handle("window:control", (event, action: "minimize" | "maximize" | "close") => {
+  handleMain("window:control", (event, action: "minimize" | "maximize" | "close") => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return;
     if (action === "minimize") win.minimize();
@@ -786,8 +963,19 @@ if (!gotLock && !isSmokeTest) {
   });
 
   app.whenReady().then(async () => {
+    protocol.handle(ARTIFACT_SCHEME, (request) => {
+      const html = request.method === "GET" ? artifactPreviews.get(request.url) : undefined;
+      if (html === undefined) return new Response(null, { status: 404 });
+      return new Response(html, { headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": `${ARTIFACT_CSP}; sandbox allow-scripts`,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      } });
+    });
+    session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    session.defaultSession.setPermissionCheckHandler(() => false);
     registerIpcHandlers();
-    void mcpHost.reloadAll();
     setupTray();
 
     if (isSmokeTest) {

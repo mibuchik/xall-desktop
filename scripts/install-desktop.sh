@@ -30,7 +30,7 @@ cat > "$APPS_DIR/xall-desktop.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=XaLL Desktop
-Comment=Local Linux/Wayland AI workspace for XaLLmi LeM and XaLLbi IoN
+Comment=Local Linux/Wayland AI workspace for XaLLmi LeM, XaLLmi HoM, XaLLbi IoN, and XaLLbi CoM
 Exec=$BIN_DIR/xall-desktop %U
 Icon=xall-desktop
 Terminal=false

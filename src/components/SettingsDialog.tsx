@@ -88,6 +88,7 @@ export function SettingsDialog({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [tab, setTab] = useState<"appearance" | "api" | "mcp" | "quick">(initialTab);
 
+  const [apiError, setApiError] = useState("");
   const [apiUrl, setApiUrl] = useState(settings.apiUrl);
   const [keyPath, setKeyPath] = useState(settings.keyPath);
   const [defaultModel, setDefaultModel] = useState(settings.defaultModel);
@@ -102,6 +103,7 @@ export function SettingsDialog({
   const [extProtocol, setExtProtocol] = useState<ExternalApiProtocol>("openai-compatible");
   const [extBaseUrl, setExtBaseUrl] = useState("https://api.openai.com/v1");
   const [extApiKey, setExtApiKey] = useState("");
+  const [clearStoredKey, setClearStoredKey] = useState(false);
   const [extShowKey, setExtShowKey] = useState(false);
   const [extKeyPlaceholder, setExtKeyPlaceholder] = useState("sk-...");
   const [extModelsText, setExtModelsText] = useState("");
@@ -209,14 +211,19 @@ export function SettingsDialog({
   }, [onClose]);
 
   const handleSaveApi = async () => {
-    await onSaveSettings({
-      apiUrl: apiUrl.trim(),
-      keyPath: keyPath.trim(),
-      defaultModel,
-      defaultEffort,
-      skillsRegistryRepo: skillsRegistryRepo.trim() || "mibuchik/xall-skills",
-    });
-    dialogRef.current?.close("saved");
+    setApiError("");
+    try {
+      await onSaveSettings({
+        apiUrl: apiUrl.trim(),
+        keyPath: keyPath.trim(),
+        defaultModel,
+        defaultEffort,
+        skillsRegistryRepo: skillsRegistryRepo.trim() || "mibuchik/xall-skills",
+      });
+      dialogRef.current?.close("saved");
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : String(error));
+    }
   };
 
   const resetExternalForm = () => {
@@ -225,6 +232,7 @@ export function SettingsDialog({
     setExtProtocol("openai-compatible");
     setExtBaseUrl("https://api.openai.com/v1");
     setExtApiKey("");
+    setClearStoredKey(false);
     setExtShowKey(false);
     setExtKeyPlaceholder("sk-...");
     setExtModelsText("");
@@ -238,6 +246,7 @@ export function SettingsDialog({
     setExtBaseUrl(preset.baseUrl);
     setExtKeyPlaceholder(preset.keyPlaceholder);
     setExtApiKey("");
+    setClearStoredKey(false);
     setExtShowKey(false);
     setExtModelsText(preset.starterModels.join(", "));
     setExtTestResult(null);
@@ -249,6 +258,7 @@ export function SettingsDialog({
     setExtProtocol(prov.protocol);
     setExtBaseUrl(prov.baseUrl);
     setExtApiKey("");
+    setClearStoredKey(false);
     setExtShowKey(false);
     setExtModelsText(prov.models.join(", "));
     setExtTestResult(null);
@@ -281,6 +291,7 @@ export function SettingsDialog({
   };
 
   const handleSaveExternal = async () => {
+    setApiError("");
     const models = parseModelListText(extModelsText);
     if (!extName.trim() || !extBaseUrl.trim() || models.length === 0) return;
     setExtBusy(true);
@@ -291,16 +302,20 @@ export function SettingsDialog({
         protocol: extProtocol,
         baseUrl: extBaseUrl.trim(),
         apiKey: extApiKey.trim() || undefined,
+        clearApiKey: clearStoredKey && !extApiKey.trim(),
         models,
         enabled: editingProvider?.enabled ?? true,
       });
       resetExternalForm();
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : String(error));
     } finally {
       setExtBusy(false);
     }
   };
 
   const handleToggleExternal = async (prov: ExternalApiProvider) => {
+    setApiError("");
     setExtBusy(true);
     try {
       await onSaveExternalProvider({
@@ -311,6 +326,8 @@ export function SettingsDialog({
         models: prov.models,
         enabled: !prov.enabled,
       });
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : String(error));
     } finally {
       setExtBusy(false);
     }
@@ -653,7 +670,10 @@ export function SettingsDialog({
                           : extKeyPlaceholder
                       }
                       value={extApiKey}
-                      onChange={(e) => setExtApiKey(e.target.value)}
+                      onChange={(e) => {
+                        setExtApiKey(e.target.value);
+                        if (e.target.value) setClearStoredKey(false);
+                      }}
                       autoComplete="off"
                     />
                     <button
@@ -666,9 +686,17 @@ export function SettingsDialog({
                     </button>
                   </div>
                   {editingProvider?.hasKey ? (
-                    <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                      {t.externalApiKeySavedHint(editingProvider.keyHint || "••••")}
-                    </span>
+                    <>
+                      <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                        {t.externalApiKeySavedHint(editingProvider.keyHint || "••••")}
+                      </span>
+                      <label style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                        <input type="checkbox" checked={clearStoredKey} onChange={(e) => {
+                          setClearStoredKey(e.target.checked);
+                          if (e.target.checked) setExtApiKey("");
+                        }} /> {t.externalClearSavedKey}
+                      </label>
+                    </>
                   ) : null}
                 </div>
 
@@ -750,6 +778,7 @@ export function SettingsDialog({
               </div>
             </div>
 
+            {apiError ? <p role="alert" style={{ color: "var(--danger)" }}>{apiError}</p> : null}
             <div className="ext-divider" />
 
             <div className="field-group">

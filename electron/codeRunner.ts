@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -15,7 +16,68 @@ import type {
   WorkspaceArtifactEntry,
 } from "../src/lib/types";
 
+import { resolveInstallBaseDir } from "./skillStore";
+import { canonicalWorkspace, containedPath, lstatIfPresent, openContainedFile, relativeWithin } from "./workspacePolicy";
+
 const execFileAsync = promisify(execFile);
+
+const GIT_SETTINGS = [
+  "core.fsmonitor=false", "core.hooksPath=/dev/null", "core.sshCommand=false",
+  "protocol.ext.allow=never", "credential.helper=", "core.pager=cat",
+  "protocol.allow=never", "submodule.recurse=false", "core.untrackedCache=false", "core.attributesFile=/dev/null",
+];
+
+export function hardenedGitArgs(args: string[], settings: string[] = []): string[] {
+  return ["--no-pager", "--no-optional-locks", ...[...GIT_SETTINGS, ...settings].flatMap((value) => ["-c", value]), ...args];
+}
+
+function runGit(
+  dir: string,
+  args: string[],
+  options: { timeout?: number; maxBuffer?: number } = {},
+  settings: string[] = [],
+) {
+  const root = path.resolve(dir);
+  if (canonicalWorkspace(root) !== root) throw new Error("Workspace root changed");
+  return execFileAsync("git", hardenedGitArgs(args, settings), {
+    cwd: root, timeout: 3000, ...options,
+    env: { PATH: process.env.PATH, LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_ATTR_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_LITERAL_PATHSPECS: "1" },
+  });
+}
+
+async function openWorkspaceGit(dir: string) {
+  const root = path.resolve(dir);
+  // Don't discover a parent repository or follow a gitfile outside the selected root.
+  const gitDir = containedPath(root, ".git", { type: "directory" });
+  if (lstatIfPresent(path.join(gitDir, "commondir"))) throw new Error("External Git metadata is not supported");
+  containedPath(root, ".git/config", { type: "file", allowMissing: true });
+  const gitArgs = ["--git-dir", gitDir, "--work-tree", root];
+  const config = await runGit(root, [...gitArgs, "config", "--includes", "--null", "--name-only", "--list"]);
+  const filters = new Set<string>();
+  for (const key of config.stdout.split("\0")) {
+    const match = /^(filter\..+)\.(?:clean|smudge|process|required)$/.exec(key);
+    if (match) filters.add(match[1]);
+  }
+  const settings = [...filters].flatMap((key) => [`${key}.clean=`, `${key}.smudge=`, `${key}.process=`, `${key}.required=false`]);
+  return (args: string[], options?: { timeout?: number; maxBuffer?: number }) =>
+    runGit(root, [...gitArgs, ...args], options, settings);
+}
+
+export function codeAgentPromptArgs(prompt: string): ["--", string] {
+  return ["--", prompt];
+}
+
+const CHILD_ENV = [
+  "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "TZ",
+  "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
+  "SSL_CERT_FILE", "SSL_CERT_DIR", "SYSTEMROOT", "USERPROFILE",
+];
+
+export function codeAgentEnvironment(cwd: string, selected: Record<string, string> = {}, ambient = process.env): NodeJS.ProcessEnv {
+  const baseline = Object.fromEntries(CHILD_ENV.filter((key) => ambient[key] !== undefined).map((key) => [key, ambient[key]]));
+  return { ...baseline, ...selected, PWD: cwd, NO_COLOR: "1" };
+}
 
 const IGNORED_DIRS = new Set([
   ".git",
@@ -41,12 +103,13 @@ export function readDirectoryTree(rootDir: string, maxDepth = 4): CodeFileNode[]
     if (depth > maxDepth) return [];
     let entries: fs.Dirent[];
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
+      const safeDir = containedPath(path.resolve(rootDir), dir, { type: "directory" });
+      entries = fs.readdirSync(safeDir, { withFileTypes: true });
     } catch {
       return [];
     }
     const filtered = entries
-      .filter((e) => !IGNORED_DIRS.has(e.name) && (!e.name.startsWith(".") || e.name === ".gitignore"))
+      .filter((e) => (e.isFile() || e.isDirectory() || e.isSymbolicLink()) && !IGNORED_DIRS.has(e.name) && (!e.name.startsWith(".") || e.name === ".gitignore"))
       .sort((a, b) => {
         if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
         return a.name.localeCompare(b.name);
@@ -71,31 +134,29 @@ export function readDirectoryTree(rootDir: string, maxDepth = 4): CodeFileNode[]
   return walk(rootDir, 0);
 }
 
-export function readSafeFile(filePath: string, maxBytes = 256_000): { content: string; truncated: boolean } {
-  const stat = fs.statSync(filePath);
-  const truncated = stat.size > maxBytes;
-  const fd = fs.openSync(filePath, "r");
+export function readSafeFile(rootDir: string, filePath: string, maxBytes = 256_000): { content: string; truncated: boolean } {
+  const fd = openContainedFile(rootDir, filePath);
   try {
-    const buf = Buffer.alloc(Math.min(stat.size, maxBytes));
-    fs.readSync(fd, buf, 0, buf.length, 0);
-    return { content: buf.toString("utf-8"), truncated };
+    const { size } = fs.fstatSync(fd);
+    const buf = Buffer.alloc(Math.min(size, maxBytes));
+    const read = fs.readSync(fd, buf, 0, buf.length, 0);
+    return { content: buf.toString("utf-8", 0, read), truncated: size > maxBytes };
   } finally {
     fs.closeSync(fd);
   }
 }
 
-/**
- * Ensures `relPath` stays strictly inside `rootDir` (blocks path traversal).
- */
 export function resolveSafeRepoPath(rootDir: string, relPath: string): string | null {
-  const clean = relPath.trim();
-  if (!clean || clean.startsWith("-") || path.isAbsolute(clean)) return null;
+  if (typeof relPath !== "string" || !relPath || relPath.startsWith("-") || relPath.includes("\0") || path.isAbsolute(relPath)) return null;
   const root = path.resolve(rootDir);
-  const resolved = path.resolve(root, clean);
-  if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+  const resolved = path.resolve(root, relPath);
+  try {
+    const relative = relativeWithin(root, resolved);
+    // Never edit or attach Git metadata through workspace actions.
+    return relative && relative.split(path.sep)[0] !== ".git" ? resolved : null;
+  } catch {
     return null;
   }
-  return resolved;
 }
 
 /**
@@ -190,17 +251,10 @@ export function isBroadRootDir(dir: string): boolean {
   );
 }
 
-function readTextFileIfSafe(fullPath: string): string | null {
+function readTextFileIfSafe(root: string, fullPath: string): string | null {
   try {
-    const st = fs.statSync(fullPath);
-    if (!st.isFile() || st.size > MAX_SNAPSHOT_FILE_BYTES) return null;
-    const buf = fs.readFileSync(fullPath);
-    // Reject binary files containing NUL bytes
-    const checkLen = Math.min(buf.length, 8192);
-    for (let i = 0; i < checkLen; i++) {
-      if (buf[i] === 0) return null;
-    }
-    return buf.toString("utf-8").replace(/\r\n/g, "\n");
+    const { content, truncated } = readSafeFile(root, fullPath, MAX_SNAPSHOT_FILE_BYTES);
+    return truncated || content.slice(0, 8192).includes("\0") ? null : content.replace(/\r\n/g, "\n");
   } catch {
     return null;
   }
@@ -379,7 +433,8 @@ export class WorkspaceSnapshotTracker {
       }
       let entries: fs.Dirent[];
       try {
-        entries = fs.readdirSync(currentDir, { withFileTypes: true });
+        const safeDir = containedPath(absRoot, currentDir, { type: "directory" });
+        entries = fs.readdirSync(safeDir, { withFileTypes: true });
       } catch {
         return;
       }
@@ -403,7 +458,7 @@ export class WorkspaceSnapshotTracker {
           continue;
         }
         if (!entry.isFile()) continue;
-        const text = readTextFileIfSafe(full);
+        const text = readTextFileIfSafe(absRoot, full);
         if (text === null) continue;
         const rel = path.relative(absRoot, full).split(path.sep).join("/");
         files.set(rel, text);
@@ -439,7 +494,7 @@ export class WorkspaceSnapshotTracker {
       if (rec.baseline.has(cleanRel)) continue;
       const safe = resolveSafeRepoPath(abs, cleanRel);
       if (!safe) continue;
-      const text = readTextFileIfSafe(safe);
+      const text = readTextFileIfSafe(abs, safe);
       if (text !== null) {
         rec.baseline.set(cleanRel, text);
       }
@@ -468,7 +523,7 @@ export class WorkspaceSnapshotTracker {
       if (!current.has(rel)) {
         const safe = resolveSafeRepoPath(abs, rel);
         if (safe && fs.existsSync(safe)) {
-          const text = readTextFileIfSafe(safe);
+          const text = readTextFileIfSafe(abs, safe);
           if (text !== null) current.set(rel, text);
         }
       }
@@ -528,11 +583,19 @@ export class WorkspaceSnapshotTracker {
     const rec = this.ensureBaseline(abs);
     const cleanRel = relPath.split(path.sep).join("/");
     try {
+      const destination = containedPath(abs, safePath, { type: "file", allowMissing: true });
       if (rec.baseline.has(cleanRel)) {
-        fs.mkdirSync(path.dirname(safePath), { recursive: true });
-        fs.writeFileSync(safePath, rec.baseline.get(cleanRel)!, "utf-8");
-      } else if (fs.existsSync(safePath)) {
-        fs.rmSync(safePath, { force: true });
+        fs.mkdirSync(path.dirname(destination), { recursive: true });
+        containedPath(abs, destination, { type: "file", allowMissing: true });
+        const temp = path.join(path.dirname(destination), `.xall-restore-${randomUUID()}`);
+        try {
+          fs.writeFileSync(temp, rec.baseline.get(cleanRel)!, { encoding: "utf-8", flag: "wx", mode: lstatIfPresent(destination)?.mode });
+          fs.renameSync(temp, destination);
+        } finally {
+          if (lstatIfPresent(temp)?.isFile()) fs.unlinkSync(temp);
+        }
+      } else if (lstatIfPresent(destination)) {
+        fs.unlinkSync(destination);
       }
       return { ok: true };
     } catch (err) {
@@ -545,18 +608,12 @@ export async function inspectWorkspaceGit(
   dir: string,
   snapshotTracker?: WorkspaceSnapshotTracker,
 ): Promise<CodeGitState> {
-  let isInsideGit = false;
+  let git: Awaited<ReturnType<typeof openWorkspaceGit>>;
   try {
-    const { stdout: insideOut } = await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], {
-      cwd: dir,
-      timeout: 3000,
-    });
-    isInsideGit = insideOut.trim() === "true";
+    git = await openWorkspaceGit(dir);
+    const { stdout } = await git(["rev-parse", "--is-inside-work-tree"]);
+    if (stdout.trim() !== "true") throw new Error("Not a workspace repository");
   } catch {
-    isInsideGit = false;
-  }
-
-  if (!isInsideGit) {
     if (snapshotTracker) {
       return snapshotTracker.inspectChanges(dir);
     }
@@ -577,17 +634,11 @@ export async function inspectWorkspaceGit(
   // Real Git repo (supports unborn HEAD before first commit!)
   let branch = "main";
   try {
-    const { stdout } = await execFileAsync("git", ["symbolic-ref", "--short", "HEAD"], {
-      cwd: dir,
-      timeout: 3000,
-    });
+    const { stdout } = await git(["symbolic-ref", "--short", "HEAD"]);
     if (stdout.trim()) branch = stdout.trim();
   } catch {
     try {
-      const { stdout } = await execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-        cwd: dir,
-        timeout: 3000,
-      });
+      const { stdout } = await git(["rev-parse", "--abbrev-ref", "HEAD"]);
       if (stdout.trim()) branch = stdout.trim();
     } catch {
       branch = "HEAD";
@@ -596,7 +647,7 @@ export async function inspectWorkspaceGit(
 
   let statusOut = "";
   try {
-    const res = await execFileAsync("git", ["status", "--short"], { cwd: dir, timeout: 3000 });
+    const res = await git(["status", "--short", "--ignore-submodules=all"]);
     statusOut = res.stdout;
   } catch {
     statusOut = "";
@@ -604,8 +655,7 @@ export async function inspectWorkspaceGit(
 
   let unstagedDiff = "";
   try {
-    const res = await execFileAsync("git", ["diff"], {
-      cwd: dir,
+    const res = await git(["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"], {
       timeout: 5000,
       maxBuffer: 4 * 1024 * 1024,
     });
@@ -616,8 +666,7 @@ export async function inspectWorkspaceGit(
 
   let stagedDiff = "";
   try {
-    const res = await execFileAsync("git", ["diff", "--cached"], {
-      cwd: dir,
+    const res = await git(["diff", "--cached", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"], {
       timeout: 5000,
       maxBuffer: 4 * 1024 * 1024,
     });
@@ -640,7 +689,7 @@ export async function inspectWorkspaceGit(
     if ((f.status === "??" || f.status === "A") && !f.diff) {
       const safe = resolveSafeRepoPath(dir, f.path);
       if (safe) {
-        const text = readTextFileIfSafe(safe);
+        const text = readTextFileIfSafe(dir, safe);
         if (text !== null && text.length > 0) {
           const synth = buildUnifiedDiff(f.path, "", text);
           f.diff = synth.diff;
@@ -677,29 +726,21 @@ export async function discardWorkspaceFile(
     return { ok: false, error: "Invalid file path outside repository root." };
   }
 
-  let isInsideGit = false;
   try {
-    const { stdout } = await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], {
-      cwd: dir,
-      timeout: 3000,
-    });
-    isInsideGit = stdout.trim() === "true";
-  } catch {
-    isInsideGit = false;
-  }
-
-  if (!isInsideGit) {
-    if (!snapshotTracker) {
-      return { ok: false, error: "Snapshot tracker unavailable for non-git folder." };
+    const root = path.resolve(dir);
+    containedPath(root, safePath, { type: "file", allowMissing: true });
+    if (!lstatIfPresent(path.join(root, ".git"))) {
+      return snapshotTracker?.discardFile(root, relPath) ?? { ok: false, error: "Snapshot tracker unavailable for non-git folder." };
     }
-    return snapshotTracker.discardFile(dir, relPath);
-  }
-
-  try {
-    await execFileAsync("git", ["checkout", "HEAD", "--", relPath], {
-      cwd: dir,
-      timeout: 5000,
-    });
+    const git = await openWorkspaceGit(root);
+    const literalPath = path.relative(root, safePath);
+    const { stdout } = await git(["ls-tree", "-z", "HEAD", "--", literalPath]);
+    if (!/^100(?:644|755) blob [0-9a-f]+\t/.test(stdout) || stdout.split("\0").length !== 2) {
+      throw new Error("Git restore requires a regular file in HEAD");
+    }
+    containedPath(root, safePath, { type: "file", allowMissing: true });
+    containedPath(root, ".git/index", { type: "file", allowMissing: true });
+    await git(["checkout", "--no-recurse-submodules", "HEAD", "--", literalPath], { timeout: 5000 });
     return { ok: true };
   } catch (err) {
     return {
@@ -720,7 +761,9 @@ export async function initWorkspaceGit(
     return { ok: false, error: "Refusing to run git init in home or system root directory." };
   }
   try {
-    await execFileAsync("git", ["init"], { cwd: dir, timeout: 5000 });
+    const root = path.resolve(dir);
+    if (lstatIfPresent(path.join(root, ".git"))) throw new Error("Workspace already has Git metadata");
+    await runGit(root, ["init", "--template="], { timeout: 5000 });
     snapshotTracker?.clear(dir);
     return { ok: true };
   } catch (err) {
@@ -884,8 +927,14 @@ export function normalizeCodeModelSpec(spec: string): string {
   if (trimmed === "xallmi-lem" || trimmed === "xall-auto" || trimmed === "xall/xall-auto") {
     return "xall-turbo/xallmi-lem:latest";
   }
+  if (trimmed === "xallmi-hom") {
+    return "xall-turbo/xallmi-hom:latest";
+  }
   if (trimmed === "xallbi-ion") {
     return "xall-turbo/xallbi-ion:latest";
+  }
+  if (trimmed === "xallbi-com") {
+    return "xall-turbo/xallbi-com:latest";
   }
 
   let normalized = trimmed.startsWith("xall/")
@@ -906,6 +955,23 @@ export function normalizeCodeModelSpec(spec: string): string {
     }
   }
   return normalized;
+}
+
+function redactCodeToolStep(step: NonNullable<CodeRunEvent["toolStep"]>, redact: (text: string) => string): NonNullable<CodeRunEvent["toolStep"]> {
+  function redactValue(value: unknown): unknown {
+    if (typeof value === "string") return redact(value);
+    if (Array.isArray(value)) return value.map(redactValue);
+    if (value && typeof value === "object") return redactRecord(value);
+    return value;
+  }
+  function redactRecord(value: object): Record<string, unknown> {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [redact(key), redactValue(item)]));
+  }
+  return {
+    ...step,
+    id: redact(step.id), tool: redact(step.tool), title: step.title && redact(step.title),
+    input: step.input && redactRecord(step.input), output: step.output && redact(step.output),
+  };
 }
 
 export class CodeAgentRunner {
@@ -949,7 +1015,8 @@ export class CodeAgentRunner {
       return;
     }
 
-    const cwd = dir && fs.existsSync(dir) ? dir : os.homedir();
+    const cwd = canonicalWorkspace(dir);
+    if (cwd !== path.resolve(dir)) throw new Error("Workspace root changed");
     const resolvedModelSpec = normalizeCodeModelSpec(modelSpec);
     const cleanSessionId = sessionId?.trim() || "";
 
@@ -970,22 +1037,21 @@ export class CodeAgentRunner {
       resolvedModelSpec,
     ];
 
-    if (dir && fs.existsSync(dir)) {
-      for (const rel of files) {
-        const safe = resolveSafeRepoPath(dir, rel);
-        if (safe && fs.existsSync(safe)) {
-          args.push("--file", safe);
-        }
-      }
+    for (const rel of files) {
+      const safe = resolveSafeRepoPath(cwd, rel);
+      if (!safe) throw new Error("Invalid workspace attachment");
+      args.push("--file", containedPath(cwd, safe, { type: "file", allowSymlinks: true }));
     }
 
     const finalPrompt =
       cleanSessionId || continueSession ? prompt : `${CODE_SUBAGENT_PROMPT_HEADER}\n\n${prompt}`;
-    args.push(finalPrompt);
+    args.push(...codeAgentPromptArgs(finalPrompt));
+    const secrets = Object.values(extraEnv ?? {}).filter(Boolean);
+    const redact = (text: string) => secrets.reduce((value, secret) => value.replaceAll(secret, "[redacted]"), text);
 
     const proc = spawn(bin, args, {
       cwd,
-      env: { ...process.env, ...(extraEnv || {}), PWD: cwd, NO_COLOR: "1" },
+      env: codeAgentEnvironment(cwd, extraEnv),
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.active.set(runId, proc);
@@ -996,6 +1062,9 @@ export class CodeAgentRunner {
     let emittedSession = false;
     const flushLine = (line: string) => {
       for (const ev of parseCodeRunJsonLine(line, runId)) {
+        if (ev.chunk) ev.chunk = redact(ev.chunk);
+        if (ev.sessionId) ev.sessionId = redact(ev.sessionId);
+        if (ev.toolStep) ev.toolStep = redactCodeToolStep(ev.toolStep, redact);
         if (ev.type === "session") {
           if (emittedSession) continue;
           emittedSession = true;
@@ -1013,15 +1082,25 @@ export class CodeAgentRunner {
         nl = stdoutBuf.indexOf("\n");
       }
     });
-    proc.stderr.on("data", (chunk: string) => {
-      const clean = stripAnsiOutput(chunk);
+    let stderrBuf = "";
+    const emitStderr = (text: string) => {
+      const clean = redact(stripAnsiOutput(text));
       if (clean) onEvent({ runId, type: "stderr", chunk: clean });
+    };
+    proc.stderr.on("data", (chunk: string) => {
+      stderrBuf += chunk;
+      const end = stderrBuf.lastIndexOf("\n");
+      if (end !== -1) {
+        emitStderr(stderrBuf.slice(0, end + 1));
+        stderrBuf = stderrBuf.slice(end + 1);
+      }
     });
     proc.on("error", (err) => {
       this.active.delete(runId);
-      onEvent({ runId, type: "error", chunk: err.message });
+      onEvent({ runId, type: "error", chunk: redact(err.message) });
     });
     proc.on("close", (code) => {
+      if (stderrBuf) emitStderr(stderrBuf);
       if (stdoutBuf.trim()) {
         flushLine(stdoutBuf);
         stdoutBuf = "";
@@ -1112,11 +1191,12 @@ export class ShellTaskRunner {
     onEvent: (ev: ShellTaskEvent) => void;
   }): void {
     const { taskId, dir, command, onEvent } = params;
-    const cwd = dir && fs.existsSync(dir) ? dir : os.homedir();
+    const cwd = canonicalWorkspace(dir);
+    if (cwd !== path.resolve(dir)) throw new Error("Workspace root changed");
     const shellBin = fs.existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
     const proc = spawn(shellBin, ["-lc", command], {
       cwd,
-      env: { ...process.env, PWD: cwd, NO_COLOR: "1" },
+      env: codeAgentEnvironment(cwd),
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.active.set(taskId, proc);
@@ -1217,18 +1297,18 @@ function scanSkillsDirectory(baseDir: string, source: "global" | "repo"): SkillE
     if (child.name.startsWith(".")) continue;
     const skillDir = path.join(baseDir, child.name);
     try {
-      const st = fs.statSync(skillDir);
-      if (!st.isDirectory()) continue;
+      containedPath(baseDir, skillDir, { type: "directory" });
       const skillFile = path.join(skillDir, "SKILL.md");
-      if (!fs.existsSync(skillFile)) continue;
-      const raw = fs.readFileSync(skillFile, "utf-8").slice(0, 8192);
+      containedPath(baseDir, skillFile, { type: "file" });
+      const raw = readSafeFile(baseDir, skillFile, 8192).content;
       const parsed = parseSkillFrontmatter(raw, child.name);
       let installedVersion: string | undefined;
       let installedRepo: string | undefined;
       const metaPath = path.join(skillDir, ".xall-store.json");
       if (fs.existsSync(metaPath)) {
         try {
-          const meta = JSON.parse(fs.readFileSync(metaPath, "utf-8")) as {
+          containedPath(baseDir, metaPath, { type: "file" });
+          const meta = JSON.parse(readSafeFile(baseDir, metaPath, 32_000).content) as {
             version?: string;
             repo?: string;
           };
@@ -1255,15 +1335,14 @@ function scanSkillsDirectory(baseDir: string, source: "global" | "repo"): SkillE
 }
 
 export function listInstalledSkills(workspaceDir?: string, globalSkillsDir?: string): SkillEntry[] {
-  const globalRoot = globalSkillsDir || path.join(os.homedir(), ".agents", "skills");
   const byId = new Map<string, SkillEntry>();
-  for (const s of scanSkillsDirectory(globalRoot, "global")) {
-    byId.set(s.id, s);
-  }
-  if (workspaceDir) {
-    const repoRoot = path.join(workspaceDir, ".agents", "skills");
-    for (const s of scanSkillsDirectory(repoRoot, "repo")) {
-      byId.set(s.id, s);
+  for (const source of ["global", "repo"] as const) {
+    if (source === "repo" && !workspaceDir) continue;
+    try {
+      const root = resolveInstallBaseDir(source, workspaceDir, globalSkillsDir);
+      for (const skill of scanSkillsDirectory(root, source)) byId.set(skill.id, skill);
+    } catch {
+      // Unavailable or unsafe skill root.
     }
   }
   return Array.from(byId.values()).sort((a, b) => a.id.localeCompare(b.id));
@@ -1274,12 +1353,12 @@ export function readSkillContent(
   workspaceDir?: string,
   globalSkillsDir?: string,
 ): { content: string; skill: SkillEntry } | null {
-  const all = listInstalledSkills(workspaceDir, globalSkillsDir);
-  const found = all.find((s) => s.id === skillId || s.name === skillId);
+  const found = listInstalledSkills(workspaceDir, globalSkillsDir).find((s) => s.id === skillId || s.name === skillId);
   if (!found) return null;
   try {
-    const content = fs.readFileSync(found.filePath, "utf-8").slice(0, 64_000);
-    return { content, skill: found };
+    const root = resolveInstallBaseDir(found.source, workspaceDir, globalSkillsDir);
+    containedPath(root, found.filePath, { type: "file" });
+    return { content: readSafeFile(root, found.filePath, 64_000).content, skill: found };
   } catch {
     return null;
   }
@@ -1302,7 +1381,8 @@ export async function runSubagentOnce(params: {
       output: `XaLL Code CLI binary not found at ${bin}. Set XALL_BIN or install xall-code.`,
     };
   }
-  const cwd = params.dir && fs.existsSync(params.dir) ? params.dir : os.homedir();
+  const cwd = canonicalWorkspace(params.dir);
+  if (cwd !== path.resolve(params.dir)) throw new Error("Workspace root changed");
   const effort = params.effort || "high";
   const args = [
     "--standalone",
@@ -1315,13 +1395,13 @@ export async function runSubagentOnce(params: {
     ...(params.worktree ? ["--worktree"] : []),
     "-m",
     normalizeCodeModelSpec(params.modelSpec),
-    params.prompt,
+    ...codeAgentPromptArgs(params.prompt),
   ];
 
   return await new Promise((resolve) => {
     const proc = spawn(bin, args, {
       cwd,
-      env: { ...process.env, PWD: cwd, NO_COLOR: "1" },
+      env: codeAgentEnvironment(cwd),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
