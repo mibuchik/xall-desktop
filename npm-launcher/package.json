@@ -1,0 +1,37 @@
+{
+  "name": "xall-desktop",
+  "version": "0.1.0",
+  "description": "Cross-platform launcher & installer for XaLL Desktop (Linux x64 & Windows x64) — local-first AI workspace for XaLL AI models",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "bin": {
+    "xall-desktop": "./bin/xall-desktop.mjs"
+  },
+  "files": [
+    "bin/",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "xall",
+    "xall-ai",
+    "llm",
+    "local-ai",
+    "ollama",
+    "llama-cpp",
+    "electron",
+    "desktop"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mibuchik/xall-desktop.git",
+    "directory": "npm-launcher"
+  },
+  "homepage": "https://github.com/mibuchik/xall-desktop#readme",
+  "bugs": {
+    "url": "https://github.com/mibuchik/xall-desktop/issues"
+  }
+}

@@ -1,0 +1,31 @@
+name: Publish npm launcher (OIDC Trusted Publishing)
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish-npm:
+    if: github.event_name == 'workflow_dispatch' || vars.NPM_TRUSTED_PUBLISHER == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/xall-desktop
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - name: Prepare npm-launcher package
+        run: cp LICENSE npm-launcher/LICENSE
+      - name: Publish xall-desktop to npm with provenance
+        working-directory: npm-launcher
+        run: npm publish --access public --provenance

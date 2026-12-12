@@ -8,7 +8,34 @@
 
 # XaLL Desktop
 
-XaLL Desktop is a native Linux and Wayland client for streaming chat, artifact previews, project context, and coding with the local `xall` CLI.
+Cross-platform Linux (Wayland / X11) and Windows desktop client for streaming chat, artifact previews, project context, and coding with the local `xall` CLI.
+
+## Quick install (Linux & Windows)
+
+Prebuilt binaries (`AppImage`, `.deb`, Windows NSIS `Setup.exe`, portable `.zip`) with verified `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/mibuchik/xall-desktop/releases).
+
+### Via npm (Linux x64 & Windows x64)
+
+```bash
+npx xall-desktop
+# or install globally:
+npm install -g xall-desktop
+xall-desktop
+```
+
+### One-line installers
+
+```bash
+# Linux x86_64 (installs SHA-256-verified AppImage + .desktop launcher)
+curl -fsSL https://github.com/mibuchik/xall-desktop/releases/latest/download/install-linux.sh | bash
+```
+
+```powershell
+# Windows x64 PowerShell (downloads & runs SHA-256-verified Setup.exe)
+irm https://github.com/mibuchik/xall-desktop/releases/latest/download/install-windows.ps1 | iex
+```
+
+> **Windows SmartScreen note:** Release installers are currently unsigned open-source builds. If SmartScreen prompts, click **More info → Run anyway** (or verify against `SHA256SUMS.txt`).
 
 ## Models and providers
 

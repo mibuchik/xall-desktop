@@ -1,0 +1,54 @@
+appId: org.xallai.desktop
+productName: XaLL Desktop
+copyright: Copyright © 2026 XaLL AI (GNU AGPL-3.0-or-later)
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - assets/brand/**/*
+  - LICENSE
+  - SECURITY.md
+  - package.json
+asar: true
+asarUnpack:
+  - assets/brand/**/*
+extraMetadata:
+  main: dist-electron/main.cjs
+linux:
+  icon: assets/brand/png/xall-icon-512.png
+  category: Development
+  maintainer: XaLL AI <https://github.com/mibuchik/xall-desktop>
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+  artifactName: XaLL-Desktop-${version}-linux-${arch}.${ext}
+deb:
+  artifactName: xall-desktop_${version}_amd64.${ext}
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+win:
+  icon: assets/brand/xall-icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+  artifactName: XaLL-Desktop-${version}-win-${arch}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: XaLL Desktop
+  artifactName: XaLL-Desktop-Setup-${version}-win-${arch}.${ext}

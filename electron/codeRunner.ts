@@ -21,10 +21,13 @@ import { canonicalWorkspace, containedPath, lstatIfPresent, openContainedFile, r
 
 const execFileAsync = promisify(execFile);
 
+const IS_WIN = process.platform === "win32";
+const NULL_DEVICE = IS_WIN ? "NUL" : "/dev/null";
+
 const GIT_SETTINGS = [
-  "core.fsmonitor=false", "core.hooksPath=/dev/null", "core.sshCommand=false",
+  "core.fsmonitor=false", `core.hooksPath=${NULL_DEVICE}`, "core.sshCommand=false",
   "protocol.ext.allow=never", "credential.helper=", "core.pager=cat",
-  "protocol.allow=never", "submodule.recurse=false", "core.untrackedCache=false", "core.attributesFile=/dev/null",
+  "protocol.allow=never", "submodule.recurse=false", "core.untrackedCache=false", `core.attributesFile=${NULL_DEVICE}`,
 ];
 
 export function hardenedGitArgs(args: string[], settings: string[] = []): string[] {
@@ -39,10 +42,23 @@ function runGit(
 ) {
   const root = path.resolve(dir);
   if (canonicalWorkspace(root) !== root) throw new Error("Workspace root changed");
+  const gitEnv: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH,
+    LC_ALL: "C",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: NULL_DEVICE,
+    GIT_ATTR_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_LITERAL_PATHSPECS: "1",
+  };
+  if (IS_WIN) {
+    for (const k of ["SYSTEMROOT", "WINDIR", "COMSPEC", "USERPROFILE", "PATHEXT", "TEMP", "TMP"]) {
+      if (process.env[k] !== undefined) gitEnv[k] = process.env[k];
+    }
+  }
   return execFileAsync("git", hardenedGitArgs(args, settings), {
     cwd: root, timeout: 3000, ...options,
-    env: { PATH: process.env.PATH, LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_ATTR_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_LITERAL_PATHSPECS: "1" },
+    env: gitEnv,
   });
 }
 
@@ -71,7 +87,8 @@ export function codeAgentPromptArgs(prompt: string): ["--", string] {
 const CHILD_ENV = [
   "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "TZ",
   "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
-  "SSL_CERT_FILE", "SSL_CERT_DIR", "SYSTEMROOT", "USERPROFILE",
+  "SSL_CERT_FILE", "SSL_CERT_DIR", "SYSTEMROOT", "WINDIR", "COMSPEC", "USERPROFILE",
+  "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "PATHEXT", "HOMEDRIVE", "HOMEPATH",
 ];
 
 export function codeAgentEnvironment(cwd: string, selected: Record<string, string> = {}, ambient = process.env): NodeJS.ProcessEnv {
@@ -779,7 +796,19 @@ const CODE_SUBAGENT_PROMPT_HEADER = [
 ].join("\n");
 
 export function resolveXallBin(): string {
-  return process.env.XALL_BIN || path.join(os.homedir(), ".local", "bin", "xall");
+  if (process.env.XALL_BIN) return process.env.XALL_BIN;
+  if (IS_WIN) {
+    const candidates = [
+      path.join(os.homedir(), ".local", "bin", "xall.exe"),
+      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "xall-code", "xall.exe") : "",
+      process.env.APPDATA ? path.join(process.env.APPDATA, "npm", "xall.cmd") : "",
+    ].filter(Boolean);
+    for (const c of candidates) {
+      if (fs.existsSync(c)) return c;
+    }
+    return candidates[0];
+  }
+  return path.join(os.homedir(), ".local", "bin", "xall");
 }
 
 export function stripAnsiOutput(text: string): string {
@@ -1193,8 +1222,28 @@ export class ShellTaskRunner {
     const { taskId, dir, command, onEvent } = params;
     const cwd = canonicalWorkspace(dir);
     if (cwd !== path.resolve(dir)) throw new Error("Workspace root changed");
-    const shellBin = fs.existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
-    const proc = spawn(shellBin, ["-lc", command], {
+    let shellBin: string;
+    let shellArgs: string[];
+    if (IS_WIN) {
+      const psExe = path.join(
+        process.env.SYSTEMROOT || "C:\\Windows",
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+      );
+      if (fs.existsSync(psExe)) {
+        shellBin = psExe;
+        shellArgs = ["-NoProfile", "-NonInteractive", "-Command", command];
+      } else {
+        shellBin = process.env.COMSPEC || "cmd.exe";
+        shellArgs = ["/d", "/s", "/c", command];
+      }
+    } else {
+      shellBin = fs.existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
+      shellArgs = ["-lc", command];
+    }
+    const proc = spawn(shellBin, shellArgs, {
       cwd,
       env: codeAgentEnvironment(cwd),
       stdio: ["pipe", "pipe", "pipe"],

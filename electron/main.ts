@@ -81,6 +81,10 @@ function appRoot(): string {
 }
 
 function brandIconPath(size: 64 | 192 | 512 = 512): string {
+  if (process.platform === "win32") {
+    const ico = path.join(appRoot(), "assets", "brand", "xall-icon.ico");
+    if (fs.existsSync(ico)) return ico;
+  }
   return path.join(appRoot(), "assets", "brand", "png", `xall-icon-${size}.png`);
 }
 
