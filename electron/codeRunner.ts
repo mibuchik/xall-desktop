@@ -1014,6 +1014,24 @@ export function parseCodeRunJsonLine(rawLine: string, runId: string): CodeRunEve
     return [{ runId, type: "answer", chunk: text }];
   }
 
+  if (evType === "retry") {
+    const attempt = typeof obj.attempt === "number" ? obj.attempt : undefined;
+    const errObj =
+      obj.error && typeof obj.error === "object"
+        ? (obj.error as Record<string, unknown>)
+        : undefined;
+    const status = typeof errObj?.status === "number" ? `HTTP ${errObj.status}` : "";
+    const msg =
+      typeof errObj?.message === "string"
+        ? errObj.message
+        : typeof obj.message === "string"
+          ? obj.message
+          : "Upstream request failed";
+    const prefix = attempt ? `[retry #${attempt}]` : "[retry]";
+    const detail = [status, stripAnsiOutput(msg)].filter(Boolean).join(": ");
+    return [{ runId, type: "stderr", chunk: `${prefix} ${detail}\n` }];
+  }
+
   if (evType === "error") {
     const errObj =
       obj.error && typeof obj.error === "object"

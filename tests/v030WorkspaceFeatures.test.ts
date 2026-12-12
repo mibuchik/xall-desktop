@@ -5,7 +5,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AutomationScheduler } from "../electron/automations";
 import { CheckpointManager } from "../electron/checkpoints";
-import { inspectWorkspaceGit, isSafeGitBranchRef } from "../electron/codeRunner";
+import { inspectWorkspaceGit, isSafeGitBranchRef, parseCodeRunJsonLine } from "../electron/codeRunner";
+import { syncLocalGatewayToXallConfig } from "../electron/providerSecrets";
 import {
   formatHomeFullAutoApprovalDetail,
   isHomeDir,
@@ -393,5 +394,70 @@ describe("v0.3.0 Local Automations & Slash Commands", () => {
     expect(names).toContain("/status");
     expect(names).toContain("/automations");
     expect(names).toContain("/compact");
+  });
+
+  it("parses CLI retry JSON events visibly and syncs xall-turbo to unified xall-api gateway", () => {
+    const retryLine = JSON.stringify({
+      type: "retry",
+      attempt: 2,
+      error: { status: 500, message: "model name=xallbi-com failed to load" },
+    });
+    const events = parseCodeRunJsonLine(retryLine, "run_test");
+    expect(events).toHaveLength(1);
+    expect(events[0].type).toBe("stderr");
+    expect(events[0].chunk).toContain("[retry #2]");
+    expect(events[0].chunk).toContain("HTTP 500");
+    expect(events[0].chunk).toContain("xallbi-com");
+
+    const cfgDir = makeTempDir("xall-cli-cfg-");
+    const cfgPath = path.join(cfgDir, "xall.json");
+    fs.writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        providers: {
+          "xall-turbo": {
+            settings: { baseURL: "http://127.0.0.1:11435/v1" },
+            models: {
+              "xallmi-lem:latest": { limit: { context: 32768, output: 8192 } },
+              "xallbi-ion:latest": {
+                settings: { baseURL: "http://127.0.0.1:11436/v1" },
+                limit: { context: 16384, output: 8192 },
+              },
+            },
+          },
+        },
+      }),
+    );
+
+    const changed = syncLocalGatewayToXallConfig(
+      "http://127.0.0.1:8787",
+      "/home/tester/.config/xall-api/personal.key",
+      cfgPath,
+    );
+    expect(changed).toBe(true);
+    const updated = JSON.parse(fs.readFileSync(cfgPath, "utf-8")) as {
+      providers: {
+        "xall-turbo": {
+          settings: { baseURL: string; apiKey: string };
+          models: Record<string, { limit: { context: number; output: number } }>;
+        };
+      };
+    };
+    expect(updated.providers["xall-turbo"].settings.baseURL).toBe("http://127.0.0.1:8787/v1");
+    expect(updated.providers["xall-turbo"].settings.apiKey).toBe("{file:/home/tester/.config/xall-api/personal.key}");
+    expect(updated.providers["xall-turbo"].models["xallmi-lem:latest"].limit.context).toBe(524288);
+    expect(updated.providers["xall-turbo"].models["xallbi-ion:latest"].limit.context).toBe(1048576);
+    expect(
+      (updated.providers["xall-turbo"].models["xallbi-ion:latest"] as { settings?: { baseURL?: string } }).settings?.baseURL,
+    ).toBeUndefined();
+
+    // Idempotent second call makes no unnecessary rewrite
+    expect(
+      syncLocalGatewayToXallConfig(
+        "http://127.0.0.1:8787",
+        "/home/tester/.config/xall-api/personal.key",
+        cfgPath,
+      ),
+    ).toBe(false);
   });
 });

@@ -102,9 +102,9 @@ interface CodeWorkspaceProps {
 type AgentRunRecord = CodeRunRecord;
 
 const CODE_MODELS: Array<SelectOption<string>> = [
-  { value: "xall-turbo/xallmi-lem:latest", label: "XaLLmi LeM (9B Full)", description: "32K · полная точность" },
+  { value: "xall-turbo/xallmi-lem:latest", label: "XaLLmi LeM (9B Full)", description: "512K · полная точность" },
   { value: "xall-turbo/xallmi-hom:latest", label: "XaLLmi HoM (9B Compact)", description: "256K · 4.4 ГБ" },
-  { value: "xall-turbo/xallbi-ion:latest", label: "XaLLbi IoN (Full)", description: "16K · полные 4-бит" },
+  { value: "xall-turbo/xallbi-ion:latest", label: "XaLLbi IoN (Full)", description: "1M · полные 4-бит" },
   { value: "xall-turbo/xallbi-com:latest", label: "XaLLbi CoM (Compact)", description: "512K · 18.5 ГБ" },
 ];
 
@@ -164,10 +164,13 @@ function RunCard({
     if (userToggledTraceRef.current) return;
     if (run.status === "done" && run.answer.trim()) {
       setTraceOpen(false);
-    } else if (run.status === "running" && (run.thinking.length > 0 || run.tools.length > 0)) {
+    } else if (
+      run.status === "running" &&
+      (run.thinking.length > 0 || run.tools.length > 0 || Boolean(run.output.trim()))
+    ) {
       setTraceOpen(true);
     }
-  }, [run.status, run.answer, run.thinking.length, run.tools.length]);
+  }, [run.status, run.answer, run.thinking.length, run.tools.length, run.output]);
 
   const durationSec =
     run.finishedAt && run.startedAt
@@ -193,7 +196,7 @@ function RunCard({
   const hasTrace =
     run.thinking.length > 0 ||
     run.tools.length > 0 ||
-    Boolean(cleanRawLog && (cleanAnswer || run.errorText));
+    Boolean(cleanRawLog && (run.status === "running" || cleanAnswer || run.errorText));
 
   const traceSummaryParts: string[] = [];
   if (run.thinking.length > 0) {
@@ -224,13 +227,18 @@ function RunCard({
   };
 
   const extSpec = parseExternalCodeModelSpec(run.modelSpec, externalProviders);
+  const lowSpec = run.modelSpec.toLowerCase();
   const modelLabel = extSpec
     ? `${extSpec.modelId} (${extSpec.provider.name})`
     : run.modelSpec.startsWith("ext_") && run.modelSpec.includes("/")
       ? run.modelSpec.slice(run.modelSpec.indexOf("/") + 1)
-      : run.modelSpec.includes("ion")
-        ? "XaLLbi IoN"
-        : "XaLLmi LeM";
+      : lowSpec.includes("com")
+        ? "XaLLbi CoM"
+        : lowSpec.includes("ion")
+          ? "XaLLbi IoN"
+          : lowSpec.includes("hom")
+            ? "XaLLmi HoM"
+            : "XaLLmi LeM";
 
   return (
     <article className="code-turn">

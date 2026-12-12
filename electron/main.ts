@@ -53,7 +53,11 @@ import {
   normalizePermissionMode,
   resolvePermissionPlan,
 } from "./permissionPolicy";
-import { ProviderSecretsStore, syncExternalProvidersToXallConfig } from "./providerSecrets";
+import {
+  ProviderSecretsStore,
+  syncExternalProvidersToXallConfig,
+  syncLocalGatewayToXallConfig,
+} from "./providerSecrets";
 import { importProjectFolder, readProjectDocumentFile, searchProjectKnowledge } from "./ragIndex";
 import { SkillStoreClient } from "./skillStore";
 import { DesktopStore } from "./store";
@@ -1217,7 +1221,16 @@ function registerIpcHandlers(): void {
       const sender = event.sender;
       const extProviders = store.listExternalProviders();
       const extraEnv = providerSecrets.buildCodeEnvOverrides(extProviders, params.modelSpec);
-      if (provider) syncExternalProvidersToXallConfig(extProviders);
+      if (provider) {
+        syncExternalProvidersToXallConfig(extProviders);
+      } else {
+        const gw = store.getGatewaySettings();
+        try {
+          syncLocalGatewayToXallConfig(gw.apiUrl, gw.keyPath);
+        } catch {
+          // Non-fatal if CLI config does not exist yet
+        }
+      }
       codeRunner.startRun({
         ...params,
         runId,
