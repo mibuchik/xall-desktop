@@ -62,7 +62,7 @@ function runGit(
   });
 }
 
-async function openWorkspaceGit(dir: string) {
+export async function openWorkspaceGit(dir: string) {
   const root = path.resolve(dir);
   // Don't discover a parent repository or follow a gitfile outside the selected root.
   const gitDir = containedPath(root, ".git", { type: "directory" });
@@ -621,9 +621,20 @@ export class WorkspaceSnapshotTracker {
   }
 }
 
+const SAFE_GIT_BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
+
+export function isSafeGitBranchRef(ref: string): boolean {
+  if (typeof ref !== "string" || !SAFE_GIT_BRANCH_RE.test(ref)) return false;
+  if (ref.includes("..") || ref.includes("@{") || ref.includes("//") || ref.endsWith(".lock") || ref.endsWith("/")) {
+    return false;
+  }
+  return true;
+}
+
 export async function inspectWorkspaceGit(
   dir: string,
   snapshotTracker?: WorkspaceSnapshotTracker,
+  baseBranch?: string,
 ): Promise<CodeGitState> {
   let git: Awaited<ReturnType<typeof openWorkspaceGit>>;
   try {
@@ -660,6 +671,79 @@ export async function inspectWorkspaceGit(
     } catch {
       branch = "HEAD";
     }
+  }
+
+  let baseBranches: string[] = [];
+  try {
+    const { stdout } = await git(["for-each-ref", "--format=%(refname:short)", "refs/heads/"]);
+    const rawBranches = stdout
+      .split("\n")
+      .map((b) => b.trim())
+      .filter((b) => Boolean(b) && isSafeGitBranchRef(b));
+    // Prioritize standard integration branches first
+    const priority = ["main", "master", "develop", "dev"];
+    baseBranches = rawBranches.sort((a, b) => {
+      const ai = priority.indexOf(a);
+      const bi = priority.indexOf(b);
+      if (ai !== -1 || bi !== -1) {
+        if (ai === -1) return 1;
+        if (bi === -1) return -1;
+        return ai - bi;
+      }
+      return a.localeCompare(b);
+    }).slice(0, 20);
+  } catch {
+    baseBranches = [];
+  }
+
+  const cleanBase = baseBranch?.trim() || "";
+  if (cleanBase) {
+    if (!isSafeGitBranchRef(cleanBase)) {
+      throw new Error("Invalid base branch name");
+    }
+    let nameStatusOut = "";
+    try {
+      const res = await git(["diff", "--name-status", "--ignore-submodules=all", `${cleanBase}...HEAD`], {
+        timeout: 5000,
+      });
+      nameStatusOut = res.stdout;
+    } catch {
+      nameStatusOut = "";
+    }
+    let baseDiffOut = "";
+    try {
+      const res = await git(
+        ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", `${cleanBase}...HEAD`],
+        { timeout: 6000, maxBuffer: 4 * 1024 * 1024 },
+      );
+      baseDiffOut = res.stdout;
+    } catch {
+      baseDiffOut = "";
+    }
+    const statusLines = nameStatusOut
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const parts = line.split("\t");
+        const code = (parts[0] || "M").slice(0, 1);
+        const rel = parts[parts.length - 1] || "";
+        return `${code}  ${rel}`;
+      });
+    const parsed = parseGitDiffByFile(statusLines, baseDiffOut);
+    return {
+      isGitRepo: true,
+      mode: "git",
+      branch,
+      diffBase: cleanBase,
+      baseBranches,
+      statusLines,
+      diff: baseDiffOut.trimEnd(),
+      files: parsed.files,
+      totalAdded: parsed.totalAdded,
+      totalRemoved: parsed.totalRemoved,
+      canInitGit: false,
+    };
   }
 
   let statusOut = "";
@@ -724,6 +808,7 @@ export async function inspectWorkspaceGit(
     isGitRepo: true,
     mode: "git",
     branch,
+    baseBranches,
     statusLines,
     diff: combinedDiff,
     files: parsed.files,
@@ -1017,6 +1102,9 @@ export class CodeAgentRunner {
     sessionId?: string;
     continueSession?: boolean;
     worktree?: boolean;
+    agent?: "plan";
+    systemPrefix?: string;
+    policyGuard?: string;
     extraEnv?: Record<string, string>;
     onEvent: (ev: CodeRunEvent) => void;
   }): void {
@@ -1031,6 +1119,9 @@ export class CodeAgentRunner {
       sessionId,
       continueSession = false,
       worktree = false,
+      agent,
+      systemPrefix,
+      policyGuard,
       extraEnv,
       onEvent,
     } = params;
@@ -1053,7 +1144,7 @@ export class CodeAgentRunner {
       "--standalone",
       "run",
       "--archived",
-      "--auto",
+      ...(agent ? ["--agent", agent] : ["--auto"]),
       "--thinking",
       "--format",
       "json",
@@ -1072,8 +1163,16 @@ export class CodeAgentRunner {
       args.push("--file", containedPath(cwd, safe, { type: "file", allowSymlinks: true }));
     }
 
-    const finalPrompt =
-      cleanSessionId || continueSession ? prompt : `${CODE_SUBAGENT_PROMPT_HEADER}\n\n${prompt}`;
+    const promptSections: string[] = [];
+    if (!cleanSessionId && !continueSession) {
+      promptSections.push(CODE_SUBAGENT_PROMPT_HEADER);
+      if (systemPrefix?.trim()) promptSections.push(systemPrefix.trim());
+    }
+    if (policyGuard?.trim()) {
+      promptSections.push(policyGuard.trim());
+    }
+    promptSections.push(prompt);
+    const finalPrompt = promptSections.join("\n\n");
     args.push(...codeAgentPromptArgs(finalPrompt));
     const secrets = Object.values(extraEnv ?? {}).filter(Boolean);
     const redact = (text: string) => secrets.reduce((value, secret) => value.replaceAll(secret, "[redacted]"), text);
@@ -1419,6 +1518,7 @@ export async function runSubagentOnce(params: {
   modelSpec: string;
   effort?: EffortLevel;
   worktree?: boolean;
+  agent?: "plan";
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<{ ok: boolean; exitCode: number; output: string }> {
@@ -1437,7 +1537,7 @@ export async function runSubagentOnce(params: {
     "--standalone",
     "run",
     "--archived",
-    "--auto",
+    ...(params.agent ? ["--agent", params.agent] : ["--auto"]),
     "--thinking",
     "--effort",
     effort,

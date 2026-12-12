@@ -13,6 +13,7 @@ import { Sidebar } from "./components/Sidebar";
 import { SkillsStoreView } from "./components/SkillsStoreView";
 import { XaLLMark } from "./components/XaLLMark";
 import { extractThreadArtifacts } from "./lib/artifacts";
+import { computeThreadContextUsage, formatCompactTokens } from "./lib/contextBudget";
 import { createBrowserDemoBridge } from "./lib/demoBridge";
 import { getStrings } from "./lib/i18n";
 import {
@@ -80,6 +81,7 @@ export function App() {
   const [skills, setSkills] = useState<SkillEntry[]>([]);
 
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
+  const [isCompacting, setIsCompacting] = useState(false);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
   const [artifactDismissed, setArtifactDismissed] = useState(false);
 
@@ -443,6 +445,7 @@ export function App() {
               effort: next.effort,
               megaThink: next.megaThink,
               worktree: next.worktree,
+              permissionMode: next.permissionMode,
               runs: next.runs,
             });
           }
@@ -778,6 +781,94 @@ export function App() {
       }
       return true;
     }
+    if (command === "status") {
+      if (activeThread) {
+        const budget = computeThreadContextUsage(activeThread.messages, activeThread.model);
+        const gpuLine = hardware?.gpus?.[0]
+          ? `${hardware.gpus[0].name} (${(hardware.gpus[0].usedMb / 1024).toFixed(1)} / ${(hardware.gpus[0].totalMb / 1024).toFixed(1)} GB VRAM)`
+          : t.gpuUnavailable;
+        const auditLine = audit
+          ? audit.cloudRequests === 0
+            ? `${t.zeroCloudBadge} (${t.localRequestsLabel}: ${audit.localRequests})`
+            : `${t.localRequestsLabel}: ${audit.localRequests} · ${t.cloudRequestsCount(audit.cloudRequests)}`
+          : "—";
+        const md =
+          lang === "ru"
+            ? [
+                "### Статус сессии XaLL Desktop",
+                `- **Модель:** \`${activeThread.model}\` (Effort: \`${activeThread.effort}\`${activeThread.megaThink ? ", MegaThink" : ""})`,
+                `- **Контекст:** \`${budget.formattedUsed} / ${budget.formattedLimit}\` (**${budget.pct}%**) · сообщений: **${activeThread.messages.length}**`,
+                `- **GPU / VRAM:** ${gpuLine}`,
+                `- **Приватность сети:** ${auditLine}`,
+                budget.pct >= 60 ? "\n> Совет: введите `/compact` для сжатия ранней истории и освобождения контекста." : "",
+              ].filter(Boolean).join("\n")
+            : [
+                "### XaLL Desktop Session Status",
+                `- **Model:** \`${activeThread.model}\` (Effort: \`${activeThread.effort}\`${activeThread.megaThink ? ", MegaThink" : ""})`,
+                `- **Context Window:** \`${budget.formattedUsed} / ${budget.formattedLimit}\` (**${budget.pct}%**) · messages: **${activeThread.messages.length}**`,
+                `- **GPU / VRAM:** ${gpuLine}`,
+                `- **Network Privacy:** ${auditLine}`,
+                budget.pct >= 60 ? "\n> Tip: run `/compact` to compress older turns and reclaim context window." : "",
+              ].filter(Boolean).join("\n");
+        const statusMsg = {
+          id: `sys_status_${Date.now()}`,
+          role: "assistant" as const,
+          content: md,
+          createdAt: Date.now(),
+        };
+        setThreads((prev) =>
+          prev.map((thr) =>
+            thr.id === activeThread.id ? { ...thr, messages: [...thr.messages, statusMsg] } : thr,
+          ),
+        );
+      }
+      return true;
+    }
+    if (command === "compact") {
+      if (!activeThread || isCompacting) return true;
+      if (activeThread.messages.length < 3) {
+        const noticeMsg = {
+          id: `sys_cmp_${Date.now()}`,
+          role: "assistant" as const,
+          content: t.compactNothingToDo,
+          createdAt: Date.now(),
+        };
+        setThreads((prev) =>
+          prev.map((thr) =>
+            thr.id === activeThread.id ? { ...thr, messages: [...thr.messages, noticeMsg] } : thr,
+          ),
+        );
+        return true;
+      }
+      setIsCompacting(true);
+      try {
+        const res = await bridge.compactThread({
+          threadId: activeThread.id,
+          keepRecent: 4,
+          focusNote: args || undefined,
+        });
+        if (res.thread) {
+          const updatedThread = res.thread;
+          const infoLine = t.compactDoneToast(
+            res.compactedCount,
+            formatCompactTokens(res.beforeTokens),
+            formatCompactTokens(res.afterTokens),
+          );
+          const withNote = {
+            ...updatedThread,
+            messages: updatedThread.messages.map((m, idx) =>
+              idx === 0 && m.isCompactSummary
+                ? { ...m, content: `> **${infoLine}**\n\n${m.content}` }
+                : m,
+            ),
+          };
+          setThreads((prev) => prev.map((thr) => (thr.id === updatedThread.id ? withNote : thr)));
+        }
+      } finally {
+        setIsCompacting(false);
+      }
+      return true;
+    }
     if (command === "help") {
       if (activeThread) {
         const helpMsg = {
@@ -945,13 +1036,16 @@ export function App() {
                   projectId={activeThread.projectId}
                   projects={projects}
                   externalProviders={settings.externalProviders || []}
+                  contextBudget={computeThreadContextUsage(activeThread.messages, activeThread.model)}
                   isStreaming={Boolean(activeStreamId)}
+                  isCompacting={isCompacting}
                   demoOpenDropdown={demoOpenDropdown}
                   demoSlashOpen={demoSlashOpen}
                   onModelChange={(model) => void handleUpdateActiveThread({ model })}
                   onEffortChange={(effort) => void handleUpdateActiveThread({ effort })}
                   onMegaThinkChange={(megaThink) => void handleUpdateActiveThread({ megaThink })}
                   onProjectChange={(projectId) => void handleUpdateActiveThread({ projectId })}
+                  onShowStatus={() => void handleChatSlashCommand({ command: "status", args: "", raw: "/status" })}
                   onSlashCommand={handleChatSlashCommand}
                   onSend={(c, a) => void handleSend(c, a)}
                   onStop={() => {

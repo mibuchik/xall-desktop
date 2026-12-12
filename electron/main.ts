@@ -13,6 +13,7 @@ import { ARTIFACT_CSP } from "../src/lib/artifacts";
 import type {
   AppSettings,
   Attachment,
+  AutomationRuleInput,
   ChatMessage,
   CompareStreamEvent,
   EffortLevel,
@@ -22,12 +23,15 @@ import type {
   InitialStatePayload,
   McpServerConfig,
   MessageMetrics,
+  PermissionMode,
   QuickPrompt,
   SkillInstallScope,
   StoreSkillItem,
 } from "../src/lib/types";
 import { normalizeEndpoint, normalizeProviderEndpoint, providerOrigin, sameProviderOrigin } from "./endpoints";
 import { XaLLApiClient } from "./apiClient";
+import { AutomationScheduler } from "./automations";
+import { CheckpointManager } from "./checkpoints";
 import {
   CodeAgentRunner,
   ShellTaskRunner,
@@ -44,10 +48,20 @@ import { detectHardwareSnapshot } from "./hardwareTelemetry";
 import { McpHost } from "./mcpHost";
 import { defaultModelsDir, ModelDownloadManager } from "./modelManager";
 import { NetworkAuditLog } from "./networkAudit";
+import {
+  formatHomeFullAutoApprovalDetail,
+  normalizePermissionMode,
+  resolvePermissionPlan,
+} from "./permissionPolicy";
 import { ProviderSecretsStore, syncExternalProvidersToXallConfig } from "./providerSecrets";
 import { importProjectFolder, readProjectDocumentFile, searchProjectKnowledge } from "./ragIndex";
 import { SkillStoreClient } from "./skillStore";
 import { DesktopStore } from "./store";
+import {
+  generateInitialAgentsMd,
+  readWorkspaceInstructions,
+  saveWorkspaceInstructions,
+} from "./workspaceMemory";
 import { canonicalWorkspace } from "./workspacePolicy";
 import { allowFrameNavigation, assertWindowSender } from "./windowSecurity";
 
@@ -74,6 +88,7 @@ const mcpHost = new McpHost();
 const codeRunner = new CodeAgentRunner();
 const shellRunner = new ShellTaskRunner();
 const snapshotTracker = new WorkspaceSnapshotTracker();
+const checkpointManager = new CheckpointManager();
 const skillStore = new SkillStoreClient();
 const activeCompareStreams = new Map<string, { streamIdA: string; streamIdB: string; aborted: boolean }>();
 
@@ -83,6 +98,15 @@ let tray: Tray | null = null;
 let isQuitting = false;
 let pendingQuickPrompt: QuickPrompt | null = null;
 const approvedCodeRoots = new Set<string>();
+const approvedHomeFullAutoRoots = new Set<string>();
+const automationScheduler = new AutomationScheduler({
+  store,
+  onChange: (rules) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("automations:changed", rules);
+    }
+  },
+});
 const EFFORTS: readonly EffortLevel[] = ["ultra_low", "low", "advanced", "high", "mega", "ultra", "over_ultra"];
 
 function appRoot(): string {
@@ -236,6 +260,7 @@ function createMainWindow(): BrowserWindow {
   win.on("closed", () => {
     mainWindow = null;
     approvedCodeRoots.clear();
+    approvedHomeFullAutoRoots.clear();
     artifactPreviews.clear();
   });
 
@@ -463,6 +488,39 @@ function registerIpcHandlers(): void {
   handleMain("thread:update", (_ev, threadId: string, patch: Parameters<DesktopStore["updateThread"]>[1]) => store.updateThread(threadId, patch));
   handleMain("thread:fork", (_ev, threadId: string, upToMessageId: string) =>
     store.forkThread(threadId, upToMessageId),
+  );
+  handleMain(
+    "thread:compact",
+    async (
+      event,
+      params: { threadId: string; keepRecent?: number; focusNote?: string },
+    ) => {
+      const thread = store.getThread(params.threadId);
+      if (!thread) {
+        return { thread: null, compactedCount: 0, beforeTokens: 0, afterTokens: 0, error: "Thread not found" };
+      }
+      if (thread.messages.length <= 2) {
+        return { thread, compactedCount: 0, beforeTokens: 0, afterTokens: 0 };
+      }
+      const keepRecent = Math.max(1, Math.min(8, Number(params.keepRecent) || 4));
+      const splitAt = Math.max(1, thread.messages.length - Math.min(keepRecent, thread.messages.length - 2));
+      const olderMessages = thread.messages.slice(0, splitAt);
+      const provider = savedProviderForModel(thread.model);
+      if (provider) {
+        try { await approveLegacyProvider(provider); } catch { /* unbound key falls back locally */ }
+      }
+      assertMainSender(event);
+      const settings = store.getGatewaySettings();
+      const { summary, usedFallback } = await apiClient.summarizeForCompaction({
+        settings,
+        model: thread.model,
+        messages: olderMessages,
+        focusNote: params.focusNote,
+        language: settings.language,
+      });
+      const compacted = store.compactThread(thread.id, summary, keepRecent);
+      return { ...compacted, usedFallback };
+    },
   );
   handleMain(
     "thread:promote-compare",
@@ -949,9 +1007,9 @@ function registerIpcHandlers(): void {
 
   handleMain("code:tree", (_ev, dir: string) => (dir ? readDirectoryTree(store.requireActiveWorkspace(dir)) : []));
   handleMain("code:read-file", (_ev, filePath: string) => readSafeFile(store.requireActiveWorkspace(), filePath));
-  handleMain("code:git", (_ev, dir: string) =>
+  handleMain("code:git", (_ev, dir: string, baseBranch?: string) =>
     dir
-      ? inspectWorkspaceGit(store.requireActiveWorkspace(dir), snapshotTracker)
+      ? inspectWorkspaceGit(store.requireActiveWorkspace(dir), snapshotTracker, baseBranch)
       : {
           isGitRepo: false,
           mode: "snapshot" as const,
@@ -973,6 +1031,120 @@ function registerIpcHandlers(): void {
   });
   handleMain("code:init-git", (_ev, dir: string) => initWorkspaceGit(store.requireActiveWorkspace(dir), snapshotTracker));
 
+  handleMain("code:instructions-get", (_ev, dir: string) => {
+    const active = dir ? store.requireActiveWorkspace(dir) : "";
+    return readWorkspaceInstructions(active);
+  });
+  handleMain(
+    "code:instructions-save",
+    (_ev, params: { dir: string; content: string; scope?: "repo" | "global" }) => {
+      const scope = params.scope === "global" ? "global" : "repo";
+      const active = scope === "repo"
+        ? store.requireActiveWorkspace(params.dir)
+        : (params.dir ? store.requireActiveWorkspace(params.dir) : "");
+      return saveWorkspaceInstructions(active, params.content, scope);
+    },
+  );
+  handleMain("code:instructions-init", (_ev, dir: string, save = false) => {
+    const active = store.requireActiveWorkspace(dir);
+    const draft = generateInitialAgentsMd(active);
+    const snapshot = save
+      ? saveWorkspaceInstructions(active, draft, "repo")
+      : readWorkspaceInstructions(active);
+    return { draft, snapshot };
+  });
+
+  handleMain("code:checkpoints-list", (_ev, dir: string) =>
+    dir ? checkpointManager.list(store.requireActiveWorkspace(dir)) : [],
+  );
+  handleMain("code:checkpoint-rollback", async (event, dir: string, checkpointId: string) => {
+    const active = store.requireActiveWorkspace(dir);
+    const ckpt = checkpointManager.list(active).find((c) => c.id === checkpointId);
+    if (!ckpt) {
+      return { ok: false, restoredFiles: [], deletedFiles: [], error: "Checkpoint not found." };
+    }
+    try {
+      await requireApproval(
+        "Rollback workspace files to this checkpoint?",
+        `Workspace: ${active}\nCheckpoint before: "${ckpt.prompt}"\nMode: ${ckpt.mode}\n\nAny file edits made after this checkpoint will be reverted.`,
+      );
+    } catch {
+      return { ok: false, restoredFiles: [], deletedFiles: [], error: "Rollback cancelled by user." };
+    }
+    assertMainSender(event);
+    store.requireActiveWorkspace(active);
+    const res = await checkpointManager.rollback(active, checkpointId);
+    if (res.ok) {
+      snapshotTracker.resetBaseline(active);
+    }
+    return res;
+  });
+
+  handleMain("automations:list", (_ev, workspaceDir?: string) => {
+    const dir = workspaceDir ? store.requireActiveWorkspace(workspaceDir) : undefined;
+    return store.listAutomations(dir);
+  });
+  handleMain("automations:save", async (event, input: AutomationRuleInput) => {
+    const dir = store.requireActiveWorkspace(input.workspaceDir);
+    if (!input.prompt || !input.prompt.trim()) {
+      throw new Error("Automation prompt or command is required");
+    }
+    const existing = input.id ? store.getAutomation(input.id) : undefined;
+    const willEnable = input.enabled ?? existing?.enabled ?? false;
+    const needsApproval =
+      willEnable &&
+      (!existing ||
+        !existing.enabled ||
+        existing.prompt !== input.prompt.trim() ||
+        existing.kind !== input.kind ||
+        existing.workspaceDir !== dir);
+    if (needsApproval) {
+      await requireApproval(
+        "Enable scheduled local automation?",
+        [
+          `Name: ${input.name || "Local Automation"}`,
+          `Workspace: ${dir}`,
+          `Type: ${input.kind === "shell" ? "Shell command" : "XaLL Code Agent"}`,
+          `Interval: every ${Math.max(1, Math.round(input.intervalMinutes || 60))} min`,
+          `Permission mode: ${normalizePermissionMode(input.permissionMode)}`,
+          "",
+          input.prompt.trim().slice(0, 600),
+        ].join("\n"),
+      );
+    }
+    assertMainSender(event);
+    store.requireActiveWorkspace(dir);
+    const saved = store.upsertAutomation({
+      ...input,
+      workspaceDir: dir,
+      permissionMode: normalizePermissionMode(input.permissionMode),
+    });
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("automations:changed", store.listAutomations());
+    }
+    return saved;
+  });
+  handleMain("automations:delete", (_ev, id: string) => {
+    const ok = store.deleteAutomation(id);
+    if (ok && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("automations:changed", store.listAutomations());
+    }
+    return ok;
+  });
+  handleMain("automations:run-now", async (event, id: string) => {
+    const existing = store.getAutomation(id);
+    if (!existing) return null;
+    store.requireActiveWorkspace(existing.workspaceDir);
+    if (!existing.enabled) {
+      await requireApproval(
+        "Run disabled automation once?",
+        `Name: ${existing.name}\nWorkspace: ${existing.workspaceDir}\n\n${existing.prompt.slice(0, 600)}`,
+      );
+    }
+    assertMainSender(event);
+    return await automationScheduler.runNow(id);
+  });
+
   handleMain(
     "code:run",
     async (
@@ -987,6 +1159,7 @@ function registerIpcHandlers(): void {
         sessionId?: string;
         continueSession?: boolean;
         worktree?: boolean;
+        permissionMode?: PermissionMode;
       },
     ) => {
       const dir = store.requireActiveWorkspace(params.dir);
@@ -996,8 +1169,28 @@ function registerIpcHandlers(): void {
           (params.files != null && (!Array.isArray(params.files) || params.files.length > 128 || params.files.some((file) => typeof file !== "string" || file.length > 4096)))) {
         throw new Error("Invalid Code agent request");
       }
-      if (!approvedCodeRoots.has(dir)) {
-        await requireApproval("Allow the Code agent to run in this workspace?", `${dir}\nThe local CLI can run commands with your user permissions. This approval lasts until you close the main window.`);
+      const isGitRepo = fs.existsSync(path.join(dir, ".git"));
+      const plan = resolvePermissionPlan({
+        mode: params.permissionMode,
+        dir,
+        isGitRepo,
+        requestedWorktree: params.worktree,
+      });
+
+      if (plan.requiresHomeFullAutoApproval && !approvedHomeFullAutoRoots.has(dir)) {
+        await requireApproval(
+          "Allow Full-Auto mode in your Home directory (~)?",
+          formatHomeFullAutoApprovalDetail(dir),
+        );
+        assertMainSender(event);
+        store.requireActiveWorkspace(dir);
+        approvedHomeFullAutoRoots.add(dir);
+        approvedCodeRoots.add(dir);
+      } else if (!approvedCodeRoots.has(dir)) {
+        await requireApproval(
+          "Allow the Code agent to run in this workspace?",
+          `${dir}\nMode: ${plan.mode}\nThe local CLI can run commands with your user permissions. This approval lasts until you close the main window.`,
+        );
         assertMainSender(event);
         store.requireActiveWorkspace(dir);
         approvedCodeRoots.add(dir);
@@ -1008,7 +1201,19 @@ function registerIpcHandlers(): void {
       store.requireActiveWorkspace(dir);
       if (params.files?.length) snapshotTracker.trackFiles(dir, params.files);
       else snapshotTracker.ensureBaseline(dir);
+
       const runId = `run_${crypto.randomBytes(6).toString("hex")}`;
+      let checkpointId: string | undefined;
+      if (plan.allowCheckpoints) {
+        const ckpt = await checkpointManager.captureBeforeRun({
+          dir,
+          runId,
+          prompt: params.prompt,
+        });
+        checkpointId = ckpt?.id;
+      }
+
+      const instructions = readWorkspaceInstructions(dir);
       const sender = event.sender;
       const extProviders = store.listExternalProviders();
       const extraEnv = providerSecrets.buildCodeEnvOverrides(extProviders, params.modelSpec);
@@ -1017,6 +1222,10 @@ function registerIpcHandlers(): void {
         ...params,
         runId,
         dir,
+        worktree: plan.effectiveWorktree,
+        agent: plan.cliAgent,
+        systemPrefix: instructions.combined || undefined,
+        policyGuard: plan.promptGuard,
         extraEnv,
         onEvent: (ev) => {
           if (!sender.isDestroyed()) {
@@ -1024,15 +1233,23 @@ function registerIpcHandlers(): void {
           }
         },
       });
-      return { runId };
+      return {
+        runId,
+        checkpointId,
+        effectiveWorktree: plan.effectiveWorktree,
+        permissionMode: plan.mode,
+      };
     },
   );
   handleMain("code:stop", (_ev, runId: string) => {
     codeRunner.stopRun(runId);
   });
 
-  handleMain("code:shell-run", async (event, params: { dir: string; command: string }) => {
+  handleMain("code:shell-run", async (event, params: { dir: string; command: string; permissionMode?: PermissionMode }) => {
     const dir = store.requireActiveWorkspace(params.dir);
+    if (normalizePermissionMode(params.permissionMode) === "read-only") {
+      throw new Error("Shell commands are blocked in Read-Only permission mode.");
+    }
     if (typeof params.command !== "string" || !params.command.trim() || params.command.length > 4096 ||
         /[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(params.command)) throw new Error("Invalid shell command");
     try {
@@ -1228,6 +1445,7 @@ if (!gotLock && !isSmokeTest) {
       createQuickWindow();
     } else {
       createMainWindow();
+      automationScheduler.start();
     }
   });
 
@@ -1239,6 +1457,7 @@ if (!gotLock && !isSmokeTest) {
       apiClient.stopStream(cmp.streamIdB);
     }
     activeCompareStreams.clear();
+    automationScheduler.shutdown();
     modelManager.shutdown();
     mcpHost.shutdown();
     codeRunner.shutdown();

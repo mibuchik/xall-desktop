@@ -66,6 +66,8 @@ export interface ChatMessage {
   metrics?: MessageMetrics;
   model?: string;
   effort?: EffortLevel;
+  isCompactSummary?: boolean;
+  compactedCount?: number;
   createdAt: number;
 }
 
@@ -335,10 +337,104 @@ export interface CodeFileDiff {
   diff: string;
 }
 
+export type PermissionMode = "read-only" | "workspace-write" | "full-auto";
+
+export interface WorkspaceInstructionsSnapshot {
+  workspaceDir: string;
+  repoPath: string;
+  repoExists: boolean;
+  repoContent: string;
+  globalPath: string;
+  globalExists: boolean;
+  globalContent: string;
+  combined: string;
+}
+
+export interface CheckpointSummary {
+  id: string;
+  runId: string;
+  workspaceDir: string;
+  prompt: string;
+  mode: "git" | "snapshot";
+  headSha?: string | null;
+  fileCount: number;
+  createdAt: number;
+  rolledBackAt?: number;
+}
+
+export interface CheckpointRollbackResult {
+  ok: boolean;
+  restoredFiles: string[];
+  deletedFiles: string[];
+  error?: string;
+}
+
+export interface DiffReviewComment {
+  id: string;
+  filePath: string;
+  lineNumber: number;
+  side: "new" | "old";
+  codeLine: string;
+  comment: string;
+  createdAt: number;
+}
+
+export type AutomationKind = "agent" | "shell";
+
+export interface AutomationRunLog {
+  id: string;
+  startedAt: number;
+  finishedAt: number;
+  status: "done" | "error";
+  exitCode?: number;
+  output: string;
+}
+
+export interface AutomationRule {
+  id: string;
+  name: string;
+  workspaceDir: string;
+  kind: AutomationKind;
+  prompt: string;
+  intervalMinutes: number;
+  modelSpec: string;
+  permissionMode: PermissionMode;
+  enabled: boolean;
+  lastRunAt?: number;
+  nextRunAt?: number;
+  lastStatus?: "running" | "done" | "error";
+  runs: AutomationRunLog[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AutomationRuleInput {
+  id?: string;
+  name: string;
+  workspaceDir: string;
+  kind: AutomationKind;
+  prompt: string;
+  intervalMinutes: number;
+  modelSpec?: string;
+  permissionMode?: PermissionMode;
+  enabled?: boolean;
+}
+
+export interface CompactThreadResult {
+  thread: ChatThread | null;
+  compactedCount: number;
+  beforeTokens: number;
+  afterTokens: number;
+  usedFallback?: boolean;
+  error?: string;
+}
+
 export interface CodeGitState {
   isGitRepo: boolean;
   mode?: "git" | "snapshot";
   branch: string;
+  diffBase?: string;
+  baseBranches?: string[];
   statusLines: string[];
   diff: string;
   files: CodeFileDiff[];
@@ -366,6 +462,9 @@ export interface CodeRunRecord {
   megaThink: boolean;
   continueSession: boolean;
   worktree: boolean;
+  permissionMode?: PermissionMode;
+  checkpointId?: string;
+  rolledBackAt?: number;
   files: string[];
   answer: string;
   thinking: string[];
@@ -388,6 +487,7 @@ export interface CodeSession {
   effort: EffortLevel;
   megaThink: boolean;
   worktree: boolean;
+  permissionMode?: PermissionMode;
   runs: CodeRunRecord[];
   createdAt: number;
   updatedAt: number;
@@ -535,17 +635,31 @@ export interface XaLLDesktopBridge {
     effort?: EffortLevel;
     megaThink?: boolean;
     worktree?: boolean;
+    permissionMode?: PermissionMode;
   }): Promise<CodeSession>;
   updateCodeSession(
     sessionId: string,
     patch: Partial<
       Pick<
         CodeSession,
-        "title" | "workspaceDir" | "xallSessionId" | "modelSpec" | "effort" | "megaThink" | "worktree" | "runs"
+        | "title"
+        | "workspaceDir"
+        | "xallSessionId"
+        | "modelSpec"
+        | "effort"
+        | "megaThink"
+        | "worktree"
+        | "permissionMode"
+        | "runs"
       >
     >,
   ): Promise<CodeSession | null>;
   deleteCodeSession(sessionId: string): Promise<boolean>;
+  compactThread(params: {
+    threadId: string;
+    keepRecent?: number;
+    focusNote?: string;
+  }): Promise<CompactThreadResult>;
   createProject(input: { name: string; description: string; systemPrompt: string }): Promise<Project>;
   updateProject(
     projectId: string,
@@ -580,10 +694,27 @@ export interface XaLLDesktopBridge {
   activateWorkspaceDir(dir: string): Promise<AppSettings>;
   getWorkspaceTree(dir: string): Promise<CodeFileNode[]>;
   readWorkspaceFile(filePath: string): Promise<{ content: string; truncated: boolean }>;
-  getWorkspaceGit(dir: string): Promise<CodeGitState>;
+  getWorkspaceGit(dir: string, baseBranch?: string): Promise<CodeGitState>;
   discardWorkspaceFile(dir: string, relPath: string): Promise<{ ok: boolean; error?: string }>;
   resetWorkspaceBaseline(dir: string): Promise<CodeGitState>;
   initWorkspaceGit(dir: string): Promise<{ ok: boolean; error?: string }>;
+  getWorkspaceInstructions(dir: string): Promise<WorkspaceInstructionsSnapshot>;
+  saveWorkspaceInstructions(params: {
+    dir: string;
+    content: string;
+    scope?: "repo" | "global";
+  }): Promise<WorkspaceInstructionsSnapshot>;
+  initWorkspaceInstructions(dir: string, save?: boolean): Promise<{
+    draft: string;
+    snapshot: WorkspaceInstructionsSnapshot;
+  }>;
+  listCheckpoints(dir: string): Promise<CheckpointSummary[]>;
+  rollbackCheckpoint(dir: string, checkpointId: string): Promise<CheckpointRollbackResult>;
+  listAutomations(workspaceDir?: string): Promise<AutomationRule[]>;
+  saveAutomation(input: AutomationRuleInput): Promise<AutomationRule>;
+  deleteAutomation(id: string): Promise<boolean>;
+  runAutomationNow(id: string): Promise<AutomationRule | null>;
+  onAutomationsChanged(cb: (rules: AutomationRule[]) => void): () => void;
   runCodeAgent(params: {
     dir: string;
     prompt: string;
@@ -594,10 +725,15 @@ export interface XaLLDesktopBridge {
     sessionId?: string;
     continueSession?: boolean;
     worktree?: boolean;
-  }): Promise<{ runId: string }>;
+    permissionMode?: PermissionMode;
+  }): Promise<{ runId: string; checkpointId?: string; effectiveWorktree?: boolean; permissionMode: PermissionMode }>;
   stopCodeAgent(runId: string): Promise<void>;
   onCodeRunEvent(cb: (ev: CodeRunEvent) => void): () => void;
-  runShellCommand(params: { dir: string; command: string }): Promise<{ taskId: string | null }>;
+  runShellCommand(params: {
+    dir: string;
+    command: string;
+    permissionMode?: PermissionMode;
+  }): Promise<{ taskId: string | null }>;
   stopShellCommand(taskId: string): Promise<void>;
   onShellEvent(cb: (ev: ShellTaskEvent) => void): () => void;
   listWorkspaceArtifacts(dir: string): Promise<WorkspaceArtifactEntry[]>;

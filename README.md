@@ -52,12 +52,17 @@ In **Settings → API**, you can also configure OpenAI, Anthropic, Gemini, or a 
 
 ## Features
 
-- **Chat & Branching:** Streams reasoning and Markdown responses with per-message telemetry (`tok/s`, `TTFT`, token count, `Local/Cloud` indicator), **Fork from here** conversation branching, and file/image attachments.
+- **Chat, Real `/compact` & Live Context Meter:** Streams reasoning and Markdown responses with per-message telemetry (`tok/s`, `TTFT`, token count, `Local/Cloud` indicator), **Fork from here** conversation branching, live context-window usage meter (`/status`), and real history compaction (`/compact`) that summarizes older turns to reclaim context tokens.
 - **Local Arena (Compare 2 Models):** Send one prompt across two models side-by-side (auto-sequential on single GPU, parallel with cloud providers), inspect live `tok/s` & `TTFT`, and promote the winner into a full chat thread.
 - **Models & Hardware Telemetry:** Live cross-platform GPU/VRAM & RAM monitor (`nvidia-smi` + Linux AMD sysfs), automatic hardware fit recommendations, zero-telemetry **Privacy Network Audit** log, and 1-click official `Xall-AI` Hugging Face GGUF downloads with resume & SHA-256 verification.
 - **Projects & Local RAG (BM25 + PDF):** Attach individual files or index entire local folders (`.md`, `.txt`, code, `.pdf` via pure-JS `unpdf` — zero Docker, zero native addons) with clickable `[file:Lstart-Lend]` / `[file · p.N]` citations.
 - **Artifacts:** Captures HTML, SVG, Mermaid, Markdown, and code. You can switch versions, view the source, copy it, or save it to a file. Mermaid previews render offline.
-- **Code:** Open a folder to browse files, review Git changes or a folder snapshot, and stream the local coding agent. Code sessions retain their histories. Skills and local stdio MCP servers have separate management views; ordinary Chat does not execute MCP tools.
+- **Code Workspace (AGENTS.md, Permissions, Checkpoints, Diff Review & Automations):**
+  - **Project Memory (`AGENTS.md` + `/init`):** Auto-discovers repo `AGENTS.md` and global `~/.config/xall/AGENTS.md`, provides a built-in editor modal, and scans repo manifests via `/init` to generate project instructions.
+  - **Execution Permission Modes (`/permissions`):** Switch between `Read-Only` (enforced via `--agent plan` + blocked shell), `Workspace-Write`, and `Full-Auto` (auto-worktree in Git repos; explicit approval & sensitive dotfile guard when targeting `~`).
+  - **Checkpoints & 1-Click `/undo`:** Captures pre-run Git or bounded folder checkpoints before mutating Code runs and offers 1-click rollback on every run card.
+  - **Inline Diff Review & Base-Branch Diff:** Toggle between uncommitted changes and `git diff <base>...HEAD`, attach inline comments to specific diff lines, and batch-dispatch them to the agent to fix.
+  - **Local Automations (`/automations`):** Schedule recurring local agent or shell checks with native approval dialogs, manual **Run Now**, and run history logs.
 - **Quick Entry:** Launch `xall-desktop --quick` for a floating prompt bar that hands off to a new chat. On Niri, add this binding to `~/.config/niri/config.kdl`:
 
   ```kdl

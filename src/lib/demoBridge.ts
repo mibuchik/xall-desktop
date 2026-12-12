@@ -929,7 +929,7 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     async initWorkspaceGit() {
       return { ok: true };
     },
-    async runCodeAgent({ prompt }) {
+    async runCodeAgent({ prompt, permissionMode = "workspace-write", worktree = false }) {
       const runId = `run_${Date.now()}`;
       setTimeout(() => {
         for (const cb of codeListeners) {
@@ -956,12 +956,17 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
           cb({
             runId,
             type: "answer",
-            chunk: `Готово по задаче **${prompt}**.\n\n- Проверил \`electron/apiClient.ts\` — проблем с обработкой потока нет.\n- Все 21 unit-тест проходят чисто.`,
+            chunk: `Готово по задаче **${prompt}**.\n\n- Проверил \`electron/apiClient.ts\` — проблем с обработкой потока нет.\n- Все unit-тесты проходят чисто.`,
           });
           cb({ runId, type: "exit", exitCode: 0 });
         }
       }, 150);
-      return { runId };
+      return {
+        runId,
+        checkpointId: permissionMode === "read-only" ? undefined : `ckpt_demo_${Date.now()}`,
+        effectiveWorktree: worktree,
+        permissionMode,
+      };
     },
     async stopCodeAgent() {},
     onCodeRunEvent(cb) {
@@ -1163,6 +1168,101 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
     },
     async searchProjectRag() {
       return [];
+    },
+    async compactThread({ threadId }) {
+      const target = threads.find((t) => t.id === threadId);
+      if (!target || target.messages.length <= 2) {
+        return { thread: target || null, compactedCount: 0, beforeTokens: 0, afterTokens: 0 };
+      }
+      const kept = target.messages.slice(-2);
+      const count = target.messages.length - kept.length;
+      target.messages = [
+        {
+          id: `msg_cmp_${Date.now()}`,
+          role: "assistant",
+          content: `### Compacted Context (${count} messages)\n- Preserved recent decisions and state.`,
+          isCompactSummary: true,
+          compactedCount: count,
+          createdAt: Date.now(),
+        },
+        ...kept,
+      ];
+      return { thread: { ...target }, compactedCount: count, beforeTokens: 4200, afterTokens: 980 };
+    },
+    async getWorkspaceInstructions(dir) {
+      return {
+        workspaceDir: dir,
+        repoPath: `${dir}/AGENTS.md`,
+        repoExists: true,
+        repoContent: "# AGENTS.md\n\n- Run `bun run typecheck` and `bun run test` after edits.\n",
+        globalPath: "~/.config/xall/AGENTS.md",
+        globalExists: false,
+        globalContent: "",
+        combined: "# AGENTS.md\n\n- Run `bun run typecheck` and `bun run test` after edits.",
+      };
+    },
+    async saveWorkspaceInstructions({ dir, content }) {
+      return {
+        workspaceDir: dir,
+        repoPath: `${dir}/AGENTS.md`,
+        repoExists: true,
+        repoContent: content,
+        globalPath: "~/.config/xall/AGENTS.md",
+        globalExists: false,
+        globalContent: "",
+        combined: content,
+      };
+    },
+    async initWorkspaceInstructions(dir) {
+      const draft = "# AGENTS.md — Demo Workspace\n\n## Build & Test\n- `bun run test`\n";
+      return {
+        draft,
+        snapshot: {
+          workspaceDir: dir,
+          repoPath: `${dir}/AGENTS.md`,
+          repoExists: true,
+          repoContent: draft,
+          globalPath: "~/.config/xall/AGENTS.md",
+          globalExists: false,
+          globalContent: "",
+          combined: draft,
+        },
+      };
+    },
+    async listCheckpoints() {
+      return [];
+    },
+    async rollbackCheckpoint() {
+      return { ok: true, restoredFiles: [], deletedFiles: [] };
+    },
+    async listAutomations() {
+      return [];
+    },
+    async saveAutomation(input) {
+      const nowTs = Date.now();
+      return {
+        id: input.id || `auto_demo_${nowTs}`,
+        name: input.name,
+        workspaceDir: input.workspaceDir,
+        kind: input.kind,
+        prompt: input.prompt,
+        intervalMinutes: input.intervalMinutes,
+        modelSpec: input.modelSpec || "xall-turbo/xallmi-lem:latest",
+        permissionMode: input.permissionMode || "workspace-write",
+        enabled: Boolean(input.enabled),
+        runs: [],
+        createdAt: nowTs,
+        updatedAt: nowTs,
+      };
+    },
+    async deleteAutomation() {
+      return true;
+    },
+    async runAutomationNow() {
+      return null;
+    },
+    onAutomationsChanged() {
+      return () => {};
     },
     async windowControl() {},
   };

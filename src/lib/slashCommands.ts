@@ -117,6 +117,58 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
       en: "Open workspace Markdown artifacts and notes",
     },
   },
+  {
+    id: "automations",
+    command: "automations",
+    scopes: ["code"],
+    category: "panel",
+    description: {
+      ru: "Открыть панель локальных автоматизаций по расписанию",
+      en: "Open scheduled local Automations panel",
+    },
+  },
+  {
+    id: "init",
+    command: "init",
+    scopes: ["code"],
+    category: "agent",
+    description: {
+      ru: "Просканировать проект и создать/открыть AGENTS.md",
+      en: "Scan repository manifests and generate/open AGENTS.md",
+    },
+  },
+  {
+    id: "permissions",
+    command: "permissions",
+    scopes: ["code"],
+    category: "session",
+    takesArg: true,
+    argHint: { ru: "[read-only|workspace-write|full-auto]", en: "[read-only|workspace-write|full-auto]" },
+    description: {
+      ru: "Переключить режим доступа агента (read-only / workspace-write / full-auto)",
+      en: "Switch agent execution permission mode (read-only / workspace-write / full-auto)",
+    },
+  },
+  {
+    id: "undo",
+    command: "undo",
+    scopes: ["code"],
+    category: "session",
+    description: {
+      ru: "Откатить файлы проекта к последнему чекпоинту перед запуском агента",
+      en: "Roll back workspace files to the latest pre-run checkpoint",
+    },
+  },
+  {
+    id: "status",
+    command: "status",
+    scopes: ["code", "chat"],
+    category: "session",
+    description: {
+      ru: "Показать занятость контекстного окна, модель, режим доступа и GPU",
+      en: "Show context window usage, active model, permissions, and hardware",
+    },
+  },
 
   // Agents, delegation & skills (Code tab only)
   {
@@ -234,9 +286,11 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
     command: "compact",
     scopes: ["code", "chat"],
     category: "workflow",
+    takesArg: true,
+    argHint: { ru: "[фокус]", en: "[focus]" },
     description: {
-      ru: "Сжать контекст и подвести компактное резюме прогресса",
-      en: "Summarize progress and decisions into a compact context brief",
+      ru: "Реально сжать старую историю диалога в компактное резюме и освободить токены",
+      en: "Compact older conversation turns into a dense summary to free context tokens",
     },
   },
 
@@ -449,7 +503,7 @@ export function getSlashSuggestions(params: {
 
   return filtered.map((c) => {
     const requiresArgForExecute = Boolean(
-      c.takesArg && !["review", "terminal", "test", "compact"].includes(c.command),
+      c.takesArg && !["review", "terminal", "test", "compact", "permissions"].includes(c.command),
     );
     return {
       id: `cmd:${c.id}`,

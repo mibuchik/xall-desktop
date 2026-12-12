@@ -1,5 +1,6 @@
-import { ArrowUp, BrainCircuit, Paperclip, Slash, Square, X } from "lucide-react";
+import { ArrowUp, BrainCircuit, Gauge, Paperclip, Slash, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
+import type { ContextBudgetSnapshot } from "../lib/contextBudget";
 import type { UiStrings } from "../lib/i18n";
 import {
   getSlashSuggestions,
@@ -81,13 +82,16 @@ interface ComposerProps {
   projectId: string | null;
   projects: Project[];
   externalProviders?: ExternalApiProvider[];
+  contextBudget?: ContextBudgetSnapshot;
   isStreaming: boolean;
+  isCompacting?: boolean;
   demoOpenDropdown?: string | null;
   demoSlashOpen?: boolean;
   onModelChange: (model: string) => void;
   onEffortChange: (effort: EffortLevel) => void;
   onMegaThinkChange: (next: boolean) => void;
   onProjectChange: (projectId: string | null) => void;
+  onShowStatus?: () => void;
   onSlashCommand: (cmd: ParsedSlashCommand) => Promise<boolean> | boolean;
   onSend: (content: string, attachments: Attachment[]) => void;
   onStop: () => void;
@@ -123,13 +127,16 @@ export function Composer({
   projectId,
   projects,
   externalProviders = [],
+  contextBudget,
   isStreaming,
+  isCompacting = false,
   demoOpenDropdown,
   demoSlashOpen,
   onModelChange,
   onEffortChange,
   onMegaThinkChange,
   onProjectChange,
+  onShowStatus,
   onSlashCommand,
   onSend,
   onStop,
@@ -393,28 +400,46 @@ export function Composer({
             ) : null}
           </div>
 
-          {isStreaming ? (
-            <button
-              type="button"
-              className="send-btn stop"
-              onClick={onStop}
-              aria-label={t.stopGeneration}
-              title={t.stopGeneration}
-            >
-              <Square size={14} fill="currentColor" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="send-btn"
-              onClick={submit}
-              disabled={!text.trim() && attachments.length === 0}
-              aria-label={t.sendMessage}
-              title={t.sendMessage}
-            >
-              <ArrowUp size={16} strokeWidth={2.4} />
-            </button>
-          )}
+          <div className="composer-right-group">
+            {isCompacting ? (
+              <span className="ctx-meter-pill is-warn">{t.compactingNow}</span>
+            ) : contextBudget ? (
+              <button
+                type="button"
+                className={`ctx-meter-pill ${contextBudget.level === "high" ? "is-high" : contextBudget.level === "warn" ? "is-warn" : ""}`}
+                onClick={onShowStatus}
+                title={t.contextUsageTitle(contextBudget.formattedUsed, contextBudget.formattedLimit, contextBudget.pct)}
+              >
+                <Gauge size={12} />
+                <span>
+                  {contextBudget.formattedUsed} / {contextBudget.formattedLimit} · {contextBudget.pct}%
+                </span>
+              </button>
+            ) : null}
+
+            {isStreaming ? (
+              <button
+                type="button"
+                className="send-btn stop"
+                onClick={onStop}
+                aria-label={t.stopGeneration}
+                title={t.stopGeneration}
+              >
+                <Square size={14} fill="currentColor" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="send-btn"
+                onClick={submit}
+                disabled={(!text.trim() && attachments.length === 0) || isCompacting}
+                aria-label={t.sendMessage}
+                title={t.sendMessage}
+              >
+                <ArrowUp size={16} strokeWidth={2.4} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

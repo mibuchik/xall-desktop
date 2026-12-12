@@ -1115,4 +1115,120 @@ export class XaLLApiClient {
 
     return { answer: answer || "(empty response)", thinking: thinking || undefined };
   }
+
+  async summarizeForCompaction(params: {
+    settings: AppSettings;
+    model: string;
+    messages: ChatMessage[];
+    focusNote?: string;
+    language?: "ru" | "en";
+  }): Promise<{ summary: string; usedFallback: boolean }> {
+    const { settings, model, messages, focusNote, language = "ru" } = params;
+    const transcript = messages
+      .map((m, idx) => {
+        const tag = m.role === "user" ? "USER" : m.isCompactSummary ? "PREVIOUS_SUMMARY" : "ASSISTANT";
+        const body = (m.content || "").trim().slice(0, 3500);
+        return `[#${idx + 1} ${tag}]\n${body}`;
+      })
+      .join("\n\n")
+      .slice(0, 48_000);
+
+    const buildDeterministicFallback = (): string => {
+      const header =
+        language === "ru"
+          ? `### Сжатый контекст (${messages.length} сообщений)`
+          : `### Compacted Context (${messages.length} messages)`;
+      const highlights = messages
+        .filter((m) => (m.content || "").trim().length > 0)
+        .slice(-8)
+        .map((m) => {
+          const who = m.role === "user" ? (language === "ru" ? "Запрос" : "User") : "XaLL";
+          const line = m.content.replace(/\s+/g, " ").trim().slice(0, 220);
+          return `- **${who}:** ${line}${m.content.length > 220 ? "…" : ""}`;
+        });
+      return [header, ...highlights].join("\n");
+    };
+
+    const instruction =
+      language === "ru"
+        ? "Ты сжимаешь историю диалога для освобождения контекстного окна. Верни компактный структурированный Markdown-конспект (до 350 слов): 1) Главная цель и контекст; 2) Принятые решения, файлы и команды; 3) Текущий статус и открытые шаги. Без воды и вступлений."
+        : "Compact this conversation history to free context window tokens. Return a tight structured Markdown summary (under 350 words): 1) Goal & context; 2) Key decisions, file paths, and commands; 3) Current state & open items. No filler.";
+
+    const userPrompt = [
+      focusNote ? `Priority focus: ${focusNote}` : "",
+      "Conversation history to compact:",
+      transcript,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    try {
+      const ext = this.resolveExternalProvider(settings, model);
+      if (ext) {
+        const fakeId = `cmp_${Date.now()}`;
+        const res = await this.streamConversation({
+          streamId: fakeId,
+          threadId: fakeId,
+          settings,
+          model: `ext:${ext.provider.id}:${ext.modelId}`,
+          effort: "low",
+          megaThink: false,
+          history: [
+            {
+              id: "cmp_u1",
+              role: "user",
+              content: `${instruction}\n\n${userPrompt}`,
+              createdAt: Date.now(),
+            },
+          ],
+          onEvent: () => {},
+        });
+        const clean = res.content.trim();
+        if (clean) return { summary: clean, usedFallback: false };
+        return { summary: buildDeterministicFallback(), usedFallback: true };
+      }
+
+      const base = normalizeEndpoint(settings.apiUrl);
+      const key = readApiKey(settings.keyPath);
+      if (!key) {
+        return { summary: buildDeterministicFallback(), usedFallback: true };
+      }
+
+      const resp = await fetch(`${base}/v1/messages`, {
+        redirect: "error",
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": key,
+        },
+        body: JSON.stringify({
+          model,
+          effort: "low",
+          max_tokens: 1024,
+          stream: false,
+          system: instruction,
+          messages: [{ role: "user", content: userPrompt }],
+        }),
+        signal: AbortSignal.timeout(45_000),
+      });
+
+      if (!resp.ok) {
+        return { summary: buildDeterministicFallback(), usedFallback: true };
+      }
+
+      const data = (await resp.json()) as {
+        content?: Array<{ type?: string; text?: string }>;
+      };
+      const text = (data.content || [])
+        .filter((b) => b.type === "text" && typeof b.text === "string")
+        .map((b) => b.text)
+        .join("\n")
+        .trim();
+
+      if (text) return { summary: text, usedFallback: false };
+      return { summary: buildDeterministicFallback(), usedFallback: true };
+    } catch {
+      return { summary: buildDeterministicFallback(), usedFallback: true };
+    }
+  }
 }

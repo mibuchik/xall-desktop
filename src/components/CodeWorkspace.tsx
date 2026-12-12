@@ -2,26 +2,32 @@ import {
   AlertCircle,
   ArrowUp,
   AtSign,
+  BookOpen,
   BrainCircuit,
   Check,
   Copy,
   FileText,
   FolderOpen,
+  Gauge,
   GitBranch,
   History,
   PanelRightClose,
   PanelRightOpen,
   RefreshCw,
   RotateCcw,
+  Shield,
   Slash,
   Sparkles,
   Square,
   Terminal,
   Trash2,
+  Undo2,
   Wrench,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { computeCodeSessionContextUsage } from "../lib/contextBudget";
+import { buildReviewFixPrompt } from "../lib/diffReview";
 import {
   makeExternalCodeModelSpec,
   parseExternalCodeModelSpec,
@@ -40,18 +46,24 @@ import {
 import type {
   AppLanguage,
   AppSettings,
+  AutomationRule,
+  AutomationRuleInput,
   CodeFileNode,
   CodeGitState,
   CodeRunRecord,
   CodeSession,
+  DiffReviewComment,
   EffortLevel,
   ExternalApiProvider,
   McpServerStatus,
+  PermissionMode,
   SideQuestionRecord,
   SkillEntry,
   WorkspaceArtifactEntry,
+  WorkspaceInstructionsSnapshot,
   XaLLDesktopBridge,
 } from "../lib/types";
+import { AgentsMdModal } from "./AgentsMdModal";
 import {
   CodeOverviewPanel,
   type OverviewPanelView,
@@ -130,14 +142,18 @@ function RunCard({
   t,
   run,
   externalProviders = [],
+  isRollingBack = false,
   onRerun,
   onSaveArtifact,
+  onRollback,
 }: {
   t: UiStrings;
   run: AgentRunRecord;
   externalProviders?: ExternalApiProvider[];
+  isRollingBack?: boolean;
   onRerun: (run: AgentRunRecord) => void;
   onSaveArtifact?: (run: AgentRunRecord) => Promise<void>;
+  onRollback?: (run: AgentRunRecord) => Promise<void>;
 }) {
   const [copied, setCopied] = useState(false);
   const [savedArt, setSavedArt] = useState(false);
@@ -245,6 +261,12 @@ function RunCard({
             <span className="chip">{t.effortLabels[run.effort] || run.effort}</span>
             {run.megaThink ? <span className="chip accent">MegaThink</span> : null}
             {run.worktree ? <span className="chip accent">Worktree</span> : null}
+            {run.permissionMode && run.permissionMode !== "workspace-write" ? (
+              <span className={`chip ${run.permissionMode === "full-auto" ? "accent" : ""}`}>
+                {t.permissionLabels[run.permissionMode]}
+              </span>
+            ) : null}
+            {run.rolledBackAt ? <span className="chip">{t.undoRolledBackBadge}</span> : null}
             {run.continueSession ? <span className="chip">{t.codeContinueSession}</span> : null}
           </div>
 
@@ -382,6 +404,19 @@ function RunCard({
                 <span>{savedArt ? t.codeSavedArtifact : t.codeSaveArtifact}</span>
               </button>
             ) : null}
+            {run.checkpointId && onRollback ? (
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={isRollingBack}
+                onClick={() => void onRollback(run)}
+                title={t.undoCheckpointBtn}
+                aria-label={t.undoCheckpointBtn}
+              >
+                <Undo2 size={13} />
+                <span>{isRollingBack ? t.undoRunningLabel : t.undoCheckpointBtn}</span>
+              </button>
+            ) : null}
             <button
               type="button"
               className="btn-ghost"
@@ -439,9 +474,14 @@ export function CodeWorkspace({
   const [dir, setDir] = useState(session.workspaceDir || initialDir);
   const [tree, setTree] = useState<CodeFileNode[]>([]);
   const [gitState, setGitState] = useState<CodeGitState | null>(null);
+  const [diffBaseBranch, setDiffBaseBranch] = useState("");
   const [sideQuestions, setSideQuestions] = useState<SideQuestionRecord[]>([]);
   const [artifacts, setArtifacts] = useState<WorkspaceArtifactEntry[]>([]);
   const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [instructions, setInstructions] = useState<WorkspaceInstructionsSnapshot | null>(null);
+  const [agentsModalOpen, setAgentsModalOpen] = useState(false);
+  const [automations, setAutomations] = useState<AutomationRule[]>([]);
+  const [rollingBackId, setRollingBackId] = useState<string | null>(null);
 
   const [inspectorOpen, setInspectorOpen] = useState(urlParams.get("codeInspector") !== "hidden");
   const [panelView, setPanelView] = useState<OverviewPanelView>(() => {
@@ -451,6 +491,7 @@ export function CodeWorkspace({
       q === "files" ||
       q === "terminal" ||
       q === "extensions" ||
+      q === "automations" ||
       q === "subagents" ||
       q === "side-questions" ||
       q === "background-tasks" ||
@@ -477,9 +518,48 @@ export function CodeWorkspace({
   const effort = session.effort;
   const megaThink = session.megaThink;
   const worktree = session.worktree;
+  const permissionMode: PermissionMode = session.permissionMode || "workspace-write";
   const activeRunId = useMemo(
     () => runs.find((r) => r.status === "running")?.id ?? null,
     [runs],
+  );
+  const codeContextBudget = useMemo(
+    () => computeCodeSessionContextUsage(runs, modelSpec),
+    [runs, modelSpec],
+  );
+  const permissionOptions = useMemo<Array<SelectOption<PermissionMode>>>(
+    () => [
+      {
+        value: "read-only",
+        label: t.permissionLabels["read-only"],
+        description: t.permissionDescriptions["read-only"],
+      },
+      {
+        value: "workspace-write",
+        label: t.permissionLabels["workspace-write"],
+        description: t.permissionDescriptions["workspace-write"],
+      },
+      {
+        value: "full-auto",
+        label: t.permissionLabels["full-auto"],
+        description: t.permissionDescriptions["full-auto"],
+      },
+    ],
+    [t.permissionLabels, t.permissionDescriptions],
+  );
+
+  const setPermissionMode = useCallback(
+    (next: PermissionMode) => {
+      onMutateSession(
+        session.id,
+        (prev) => ({
+          ...prev,
+          permissionMode: next,
+        }),
+        true,
+      );
+    },
+    [onMutateSession, session.id],
   );
 
   useEffect(() => {
@@ -610,28 +690,38 @@ export function CodeWorkspace({
 
   const attachedSet = useMemo(() => new Set(attachedFiles), [attachedFiles]);
 
-  const loadWorkspace = async (targetDir: string) => {
+  const loadWorkspace = async (targetDir: string, baseBranch = diffBaseBranch) => {
     if (!targetDir) {
       setTree([]);
       setGitState(null);
       setSideQuestions([]);
       setArtifacts(await bridge.listWorkspaceArtifacts(""));
-      const nextSkills = await bridge.listSkills(undefined);
+      const [nextSkills, nextInst, nextAutos] = await Promise.all([
+        bridge.listSkills(undefined),
+        bridge.getWorkspaceInstructions(""),
+        bridge.listAutomations(undefined),
+      ]);
       setSkills(nextSkills);
+      setInstructions(nextInst);
+      setAutomations(nextAutos);
       return;
     }
-    const [nextTree, nextGit, nextSide, nextArts, nextSkills] = await Promise.all([
+    const [nextTree, nextGit, nextSide, nextArts, nextSkills, nextInst, nextAutos] = await Promise.all([
       bridge.getWorkspaceTree(targetDir),
-      bridge.getWorkspaceGit(targetDir),
+      bridge.getWorkspaceGit(targetDir, baseBranch || undefined),
       bridge.listSideQuestions(targetDir),
       bridge.listWorkspaceArtifacts(targetDir),
       bridge.listSkills(targetDir),
+      bridge.getWorkspaceInstructions(targetDir),
+      bridge.listAutomations(targetDir),
     ]);
     setTree(nextTree);
     setGitState(nextGit);
     setSideQuestions(nextSide);
     setArtifacts(nextArts);
     setSkills(nextSkills);
+    setInstructions(nextInst);
+    setAutomations(nextAutos);
   };
 
   const handleReadSkill = useCallback(
@@ -658,8 +748,15 @@ export function CodeWorkspace({
   }, [prompt]);
 
   useEffect(() => {
-    void loadWorkspace(dir).catch(reportError);
+    setDiffBaseBranch("");
+    void loadWorkspace(dir, "").catch(reportError);
   }, [dir]);
+
+  useEffect(() => {
+    return bridge.onAutomationsChanged((allRules) => {
+      setAutomations(dir ? allRules.filter((r) => r.workspaceDir === dir) : allRules);
+    });
+  }, [bridge, dir]);
 
   useEffect(() => {
     timelineEndRef.current?.scrollIntoView({ behavior: "auto" });
@@ -768,6 +865,7 @@ export function CodeWorkspace({
       megaThink?: boolean;
       continueSession?: boolean;
       worktree?: boolean;
+      permissionMode?: PermissionMode;
       files?: string[];
     },
   ) => {
@@ -779,6 +877,7 @@ export function CodeWorkspace({
     const usedMega = opts?.megaThink ?? megaThink;
     const usedContinue = opts?.continueSession ?? continueSession;
     const usedWorktree = opts?.worktree ?? worktree;
+    const usedPermission = opts?.permissionMode ?? permissionMode;
     const usedFiles = opts?.files ?? [...attachedFiles];
     const targetSessionId = session.id;
     const resumeXallSessionId = session.xallSessionId;
@@ -794,9 +893,10 @@ export function CodeWorkspace({
       sessionId: resumeXallSessionId,
       continueSession: !resumeXallSessionId && usedContinue,
       worktree: usedWorktree,
+      permissionMode: usedPermission,
     }).catch((error: unknown) => { reportError(error); return null; });
     if (!started) return;
-    const { runId } = started;
+    const { runId, checkpointId, effectiveWorktree, permissionMode: resolvedPerm } = started;
 
     onRegisterRunOwner(runId, targetSessionId);
 
@@ -807,7 +907,9 @@ export function CodeWorkspace({
       effort: usedEffort,
       megaThink: usedMega,
       continueSession: Boolean(resumeXallSessionId) || usedContinue,
-      worktree: usedWorktree,
+      worktree: effectiveWorktree ?? usedWorktree,
+      permissionMode: resolvedPerm ?? usedPermission,
+      checkpointId,
       files: usedFiles,
       answer: "",
       thinking: [],
@@ -830,6 +932,7 @@ export function CodeWorkspace({
         effort: usedEffort,
         megaThink: usedMega,
         worktree: usedWorktree,
+        permissionMode: resolvedPerm ?? usedPermission,
         runs: [...prev.runs, rec],
         updatedAt: Date.now(),
       }),
@@ -893,7 +996,9 @@ export function CodeWorkspace({
 
   const handleRunShell = async (command: string) => {
     setActionError("");
-    const started = await bridge.runShellCommand({ dir, command }).catch((error: unknown) => { reportError(error); return null; });
+    const started = await bridge
+      .runShellCommand({ dir, command, permissionMode })
+      .catch((error: unknown) => { reportError(error); return null; });
     const taskId = started?.taskId;
     if (!taskId) return;
     setShellTasks((prev) => [
@@ -966,6 +1071,73 @@ export function CodeWorkspace({
     }
   };
 
+  const handleChangeDiffBaseBranch = (nextBase: string) => {
+    setDiffBaseBranch(nextBase);
+    if (dir) {
+      void bridge
+        .getWorkspaceGit(dir, nextBase || undefined)
+        .then(setGitState)
+        .catch(reportError);
+    }
+  };
+
+  const handleRollbackCheckpoint = async (run: AgentRunRecord) => {
+    if (!dir || !run.checkpointId || rollingBackId) return;
+    setActionError("");
+    setRollingBackId(run.id);
+    try {
+      const res = await bridge.rollbackCheckpoint(dir, run.checkpointId);
+      if (!res.ok) {
+        if (res.error && !res.error.includes("cancelled")) {
+          setActionError(res.error);
+        }
+        return;
+      }
+      const nowTs = Date.now();
+      setRuns((prev) =>
+        prev.map((item) => (item.id === run.id ? { ...item, rolledBackAt: nowTs } : item)),
+      );
+      await loadWorkspace(dir);
+      const summary =
+        language === "ru"
+          ? `Откат к чекпоинту перед задачей **«${run.prompt.slice(0, 72)}»** выполнен.\n- Восстановлено файлов: **${res.restoredFiles.length}**${res.restoredFiles.length > 0 ? ` (\`${res.restoredFiles.slice(0, 8).join("`, `")}\`)` : ""}\n- Удалено новых файлов: **${res.deletedFiles.length}**`
+          : `Rolled back workspace to checkpoint before **"${run.prompt.slice(0, 72)}"**.\n- Restored files: **${res.restoredFiles.length}**${res.restoredFiles.length > 0 ? ` (\`${res.restoredFiles.slice(0, 8).join("`, `")}\`)` : ""}\n- Removed created files: **${res.deletedFiles.length}**`;
+      pushSystemNoticeCard("/undo", summary);
+    } catch (error) {
+      reportError(error);
+    } finally {
+      setRollingBackId(null);
+    }
+  };
+
+  const handleSendDiffComments = (comments: DiffReviewComment[]) => {
+    if (comments.length === 0) return;
+    const { prompt: reviewPrompt, files } = buildReviewFixPrompt(comments, language);
+    void startTask(reviewPrompt, { files });
+  };
+
+  const handleSaveAutomation = async (input: AutomationRuleInput): Promise<AutomationRule> => {
+    const saved = await bridge.saveAutomation(input);
+    setAutomations((prev) => {
+      const exists = prev.some((r) => r.id === saved.id);
+      return exists ? prev.map((r) => (r.id === saved.id ? saved : r)) : [saved, ...prev];
+    });
+    return saved;
+  };
+
+  const handleDeleteAutomation = async (id: string) => {
+    await bridge.deleteAutomation(id);
+    setAutomations((prev) => prev.filter((r) => r.id !== id));
+  };
+
+  const handleRunAutomationNow = async (id: string) => {
+    const updated = await bridge.runAutomationNow(id);
+    if (updated) {
+      setAutomations((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    }
+    if (dir) void loadWorkspace(dir).catch(reportError);
+  };
+
   const pushSystemNoticeCard = (title: string, body: string) => {
     const now = Date.now();
     setRuns((prev) => [
@@ -1036,6 +1208,155 @@ export function CodeWorkspace({
     if (command === "artifacts") {
       setInspectorOpen(true);
       setPanelView("artifacts");
+      return true;
+    }
+    if (command === "automations") {
+      setInspectorOpen(true);
+      setPanelView("automations");
+      return true;
+    }
+    if (command === "init") {
+      if (!dir) {
+        pushSystemNoticeCard(
+          "/init",
+          language === "ru"
+            ? "Сначала откройте папку проекта, чтобы сгенерировать `AGENTS.md`."
+            : "Open a project folder first to generate `AGENTS.md`.",
+        );
+        return true;
+      }
+      const autoSave = args.toLowerCase() === "save" || args.toLowerCase() === "--save";
+      const res = await bridge.initWorkspaceInstructions(dir, autoSave);
+      setInstructions({
+        ...res.snapshot,
+        repoContent: autoSave ? res.snapshot.repoContent : res.draft,
+      });
+      if (autoSave) {
+        pushSystemNoticeCard(
+          "/init",
+          language === "ru"
+            ? `Создан и сохранён \`${res.snapshot.repoPath}\` (${res.draft.length} символов).`
+            : `Generated and saved \`${res.snapshot.repoPath}\` (${res.draft.length} chars).`,
+        );
+      } else {
+        setAgentsModalOpen(true);
+      }
+      return true;
+    }
+    if (command === "permissions") {
+      const low = args.toLowerCase().trim();
+      const modes: PermissionMode[] = ["read-only", "workspace-write", "full-auto"];
+      let nextMode: PermissionMode;
+      if (low === "read-only" || low === "readonly" || low === "ro") {
+        nextMode = "read-only";
+      } else if (low === "workspace-write" || low === "write" || low === "default") {
+        nextMode = "workspace-write";
+      } else if (low === "full-auto" || low === "auto" || low === "full") {
+        nextMode = "full-auto";
+      } else {
+        const idx = modes.indexOf(permissionMode);
+        nextMode = modes[(idx + 1) % modes.length];
+      }
+      setPermissionMode(nextMode);
+      pushSystemNoticeCard(
+        `/permissions ${nextMode}`,
+        `**${t.permissionLabels[nextMode]}** — ${t.permissionDescriptions[nextMode]}`,
+      );
+      return true;
+    }
+    if (command === "undo") {
+      const latestCheckpointRun = [...runs]
+        .reverse()
+        .find((r) => Boolean(r.checkpointId) && !r.rolledBackAt);
+      if (!latestCheckpointRun) {
+        pushSystemNoticeCard(
+          "/undo",
+          language === "ru"
+            ? "Нет активного чекпоинта для отката в этой сессии."
+            : "No active checkpoint available to roll back in this session.",
+        );
+        return true;
+      }
+      await handleRollbackCheckpoint(latestCheckpointRun);
+      return true;
+    }
+    if (command === "status") {
+      const ckptCount = runs.filter((r) => Boolean(r.checkpointId)).length;
+      const enabledAutos = automations.filter((a) => a.enabled).length;
+      const agentsLine = instructions?.repoExists
+        ? `\`${instructions.repoPath}\` (${instructions.repoContent.length} chars)`
+        : instructions?.globalExists
+          ? `Global \`${instructions.globalPath}\``
+          : language === "ru"
+            ? "не настроен (`/init`)"
+            : "not configured (`/init`)";
+      const md =
+        language === "ru"
+          ? [
+              "### Статус сессии XaLL Code",
+              `- **Модель:** \`${modelSpec}\` (Effort: \`${effort}\`${megaThink ? ", MegaThink" : ""})`,
+              `- **Контекст:** \`${codeContextBudget.formattedUsed} / ${codeContextBudget.formattedLimit}\` (**${codeContextBudget.pct}%**) · запусков: **${runs.length}**`,
+              `- **Режим доступа:** **${t.permissionLabels[permissionMode]}** (\`${permissionMode}\`)`,
+              `- **Память AGENTS.md:** ${agentsLine}`,
+              `- **Чекпоинты (/undo):** ${ckptCount} · **Автоматизации:** ${enabledAutos}/${automations.length}`,
+            ].join("\n")
+          : [
+              "### XaLL Code Session Status",
+              `- **Model:** \`${modelSpec}\` (Effort: \`${effort}\`${megaThink ? ", MegaThink" : ""})`,
+              `- **Context Window:** \`${codeContextBudget.formattedUsed} / ${codeContextBudget.formattedLimit}\` (**${codeContextBudget.pct}%**) · runs: **${runs.length}**`,
+              `- **Permissions:** **${t.permissionLabels[permissionMode]}** (\`${permissionMode}\`)`,
+              `- **AGENTS.md Memory:** ${agentsLine}`,
+              `- **Checkpoints (/undo):** ${ckptCount} · **Automations:** ${enabledAutos}/${automations.length}`,
+            ].join("\n");
+      pushSystemNoticeCard("/status", md);
+      return true;
+    }
+    if (command === "compact") {
+      if (runs.length <= 2) {
+        pushSystemNoticeCard("/compact", t.compactNothingToDo);
+        return true;
+      }
+      const kept = runs.slice(-2);
+      const older = runs.slice(0, -2);
+      const bullets = older
+        .map((r, i) => {
+          const outcome = (r.answer || r.output || r.errorText || "").replace(/\s+/g, " ").trim().slice(0, 180);
+          return `${i + 1}. **${r.prompt.replace(/\s+/g, " ").slice(0, 90)}** → ${outcome || r.status}`;
+        })
+        .join("\n");
+      const nowTs = Date.now();
+      const summaryRun: AgentRunRecord = {
+        id: `cmp_code_${nowTs}`,
+        prompt: `/compact${args ? ` ${args}` : ""}`,
+        modelSpec,
+        effort,
+        megaThink: false,
+        continueSession: false,
+        worktree: false,
+        files: [],
+        answer:
+          language === "ru"
+            ? `### Сжатая история XaLL Code (${older.length} запусков)\n\n${bullets}\n\n> Сессия CLI сброшена — следующий запуск стартует с чистым окном контекста.`
+            : `### Compacted XaLL Code History (${older.length} runs)\n\n${bullets}\n\n> CLI session reset — next run starts with a clean context window.`,
+        thinking: [],
+        thinkingMs: 0,
+        tools: [],
+        output: "",
+        status: "done",
+        exitCode: 0,
+        startedAt: nowTs,
+        finishedAt: nowTs,
+      };
+      onMutateSession(
+        session.id,
+        (prev) => ({
+          ...prev,
+          xallSessionId: undefined,
+          runs: [summaryRun, ...kept],
+          updatedAt: nowTs,
+        }),
+        true,
+      );
       return true;
     }
 
@@ -1277,6 +1598,37 @@ export function CodeWorkspace({
               ) : null}
             </button>
           ) : null}
+
+          <button
+            type="button"
+            className={`code-git-pill ${instructions?.repoExists ? "agents-active" : ""}`}
+            onClick={() => setAgentsModalOpen(true)}
+            title={instructions?.repoExists ? t.agentsMdLoaded : t.agentsMdMissing}
+          >
+            <BookOpen size={12} color={instructions?.repoExists ? "var(--ok)" : "var(--text-muted)"} />
+            <span>{t.agentsMdLabel}</span>
+            {instructions?.repoExists ? <span className="health-dot ok" /> : null}
+          </button>
+
+          <div className={`code-perm-picker perm-${permissionMode}`}>
+            <Shield
+              size={12}
+              color={
+                permissionMode === "read-only"
+                  ? "var(--text-muted)"
+                  : permissionMode === "full-auto"
+                    ? "var(--warn)"
+                    : "var(--accent)"
+              }
+            />
+            <SelectMenu
+              value={permissionMode}
+              options={permissionOptions}
+              onChange={setPermissionMode}
+              ariaLabel={t.permissionModeLabel}
+              placement="down"
+            />
+          </div>
         </div>
 
         <div className="code-topbar-right">
@@ -1378,7 +1730,9 @@ export function CodeWorkspace({
                     t={t}
                     run={run}
                     externalProviders={externalProviders}
+                    isRollingBack={rollingBackId === run.id}
                     onSaveArtifact={handleSaveRunAsArtifact}
+                    onRollback={handleRollbackCheckpoint}
                     onRerun={(r) =>
                       void startTask(r.prompt, {
                         modelSpec: r.modelSpec,
@@ -1386,6 +1740,7 @@ export function CodeWorkspace({
                         megaThink: r.megaThink,
                         continueSession: r.continueSession,
                         worktree: r.worktree,
+                        permissionMode: r.permissionMode,
                         files: r.files,
                       })
                     }
@@ -1511,28 +1866,46 @@ export function CodeWorkspace({
                   </button>
                 </div>
 
-                {activeRunId ? (
+                <div className="composer-right-group">
                   <button
                     type="button"
-                    className="send-btn stop"
-                    onClick={() => void handleStopAgent()}
-                    aria-label={t.stopAgent}
-                    title={t.stopAgent}
+                    className={`ctx-meter-pill ${codeContextBudget.level === "high" ? "is-high" : codeContextBudget.level === "warn" ? "is-warn" : ""}`}
+                    onClick={() => void executeCodeSlash({ command: "status", args: "", raw: "/status" })}
+                    title={t.contextUsageTitle(
+                      codeContextBudget.formattedUsed,
+                      codeContextBudget.formattedLimit,
+                      codeContextBudget.pct,
+                    )}
                   >
-                    <Square size={14} fill="currentColor" />
+                    <Gauge size={12} />
+                    <span>
+                      {codeContextBudget.formattedUsed} / {codeContextBudget.formattedLimit} · {codeContextBudget.pct}%
+                    </span>
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="send-btn"
-                    disabled={!prompt.trim()}
-                    onClick={() => void submitPromptInput(prompt)}
-                    aria-label={t.runCodeAgent}
-                    title={t.runCodeAgent}
-                  >
-                    <ArrowUp size={16} strokeWidth={2.4} />
-                  </button>
-                )}
+
+                  {activeRunId ? (
+                    <button
+                      type="button"
+                      className="send-btn stop"
+                      onClick={() => void handleStopAgent()}
+                      aria-label={t.stopAgent}
+                      title={t.stopAgent}
+                    >
+                      <Square size={14} fill="currentColor" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="send-btn"
+                      disabled={!prompt.trim()}
+                      onClick={() => void submitPromptInput(prompt)}
+                      aria-label={t.runCodeAgent}
+                      title={t.runCodeAgent}
+                    >
+                      <ArrowUp size={16} strokeWidth={2.4} />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -1553,6 +1926,15 @@ export function CodeWorkspace({
             sideQuestions={sideQuestions}
             shellTasks={shellTasks}
             artifacts={artifacts}
+            automations={automations}
+            diffBaseBranch={diffBaseBranch}
+            onChangeDiffBaseBranch={handleChangeDiffBaseBranch}
+            onSendDiffComments={handleSendDiffComments}
+            onSaveAutomation={handleSaveAutomation}
+            onDeleteAutomation={handleDeleteAutomation}
+            onRunAutomationNow={handleRunAutomationNow}
+            activeModelSpec={modelSpec}
+            activePermissionMode={permissionMode}
             onRefreshWorkspace={() => void loadWorkspace(dir)}
             onCollapseInspector={() => setInspectorOpen(false)}
             onOpenMcpSettings={onOpenMcpSettings}
@@ -1581,6 +1963,23 @@ export function CodeWorkspace({
           />
         ) : null}
       </div>
+
+      <AgentsMdModal
+        t={t}
+        open={agentsModalOpen}
+        snapshot={instructions}
+        workspaceDir={dir}
+        onClose={() => setAgentsModalOpen(false)}
+        onSave={async (content, scope) => {
+          const updated = await bridge.saveWorkspaceInstructions({ dir, content, scope });
+          setInstructions(updated);
+          return updated;
+        }}
+        onGenerateInit={async () => {
+          const res = await bridge.initWorkspaceInstructions(dir, false);
+          return res;
+        }}
+      />
     </section>
   );
 }

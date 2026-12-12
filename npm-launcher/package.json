@@ -1,6 +1,6 @@
 {
   "name": "xall-desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Cross-platform launcher & installer for XaLL Desktop (Linux x64 & Windows x64) — local-first AI workspace for XaLL AI models",
   "license": "AGPL-3.0-or-later",
   "type": "module",

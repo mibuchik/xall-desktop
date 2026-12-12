@@ -5,9 +5,13 @@ import path from "node:path";
 import { canonicalWorkspace } from "./workspacePolicy";
 import { normalizeEndpoint } from "./endpoints";
 import { removeArtifactFromMessageContent } from "../src/lib/artifacts";
+import { estimateChatMessagesTokens } from "../src/lib/contextBudget";
 import { defaultModelsDir } from "./modelManager";
 import type {
   AppSettings,
+  AutomationRule,
+  AutomationRuleInput,
+  AutomationRunLog,
   ChatMessage,
   ChatThread,
   CodeRunRecord,
@@ -15,6 +19,7 @@ import type {
   EffortLevel,
   ExternalApiProvider,
   MessageMetrics,
+  PermissionMode,
   Project,
   ProjectFile,
   SideQuestionRecord,
@@ -37,6 +42,7 @@ interface PersistedData {
   codeSessions?: CodeSession[];
   sideQuestions?: SideQuestionRecord[];
   workspaceNotes?: StoredNote[];
+  automations?: AutomationRule[];
   approvedWorkspaces?: Record<string, string>;
   gatewayApproval?: { origin: string; keyPath: string };
 }
@@ -134,6 +140,13 @@ export class DesktopStore {
             )
           : [],
       }));
+      const rawAutomations = Array.isArray(parsed.automations) ? parsed.automations : [];
+      const sanitizedAutomations: AutomationRule[] = rawAutomations.map((rule) => ({
+        ...rule,
+        workspaceDir: canonicalSavedRoot(rule.workspaceDir),
+        lastStatus: rule.lastStatus === "running" ? "error" : rule.lastStatus,
+        runs: Array.isArray(rule.runs) ? rule.runs.slice(0, 10) : [],
+      }));
       return {
         version: 1,
         settings: mergedSettings,
@@ -146,6 +159,7 @@ export class DesktopStore {
         workspaceNotes: Array.isArray(parsed.workspaceNotes)
           ? parsed.workspaceNotes.map((entry) => ({ ...entry, workspaceDir: canonicalSavedRoot(entry.workspaceDir) }))
           : [],
+        automations: sanitizedAutomations,
         approvedWorkspaces,
         gatewayApproval: parsed.gatewayApproval,
       };
@@ -398,6 +412,7 @@ export class DesktopStore {
     effort?: EffortLevel;
     megaThink?: boolean;
     worktree?: boolean;
+    permissionMode?: PermissionMode;
   }): CodeSession {
     const now = Date.now();
     const s = this.data.settings;
@@ -417,6 +432,7 @@ export class DesktopStore {
       effort: opts?.effort || s.defaultEffort || "high",
       megaThink: opts?.megaThink ?? s.megaThink ?? false,
       worktree: opts?.worktree ?? false,
+      permissionMode: opts?.permissionMode || "workspace-write",
       runs: [],
       createdAt: now,
       updatedAt: now,
@@ -431,7 +447,15 @@ export class DesktopStore {
     patch: Partial<
       Pick<
         CodeSession,
-        "title" | "workspaceDir" | "xallSessionId" | "modelSpec" | "effort" | "megaThink" | "worktree" | "runs"
+        | "title"
+        | "workspaceDir"
+        | "xallSessionId"
+        | "modelSpec"
+        | "effort"
+        | "megaThink"
+        | "worktree"
+        | "permissionMode"
+        | "runs"
       >
     >,
   ): CodeSession | null {
@@ -655,5 +679,115 @@ export class DesktopStore {
     this.data.workspaceNotes = next;
     this.persist();
     return true;
+  }
+
+  compactThread(
+    threadId: string,
+    summaryText: string,
+    keepRecent = 4,
+  ): { thread: ChatThread | null; compactedCount: number; beforeTokens: number; afterTokens: number } {
+    const t = this.getThread(threadId);
+    if (!t) {
+      return { thread: null, compactedCount: 0, beforeTokens: 0, afterTokens: 0 };
+    }
+    const beforeTokens = estimateChatMessagesTokens(t.messages);
+    if (t.messages.length <= 2) {
+      return { thread: t, compactedCount: 0, beforeTokens, afterTokens: beforeTokens };
+    }
+    const clampedKeep = Math.max(1, Math.min(keepRecent, t.messages.length - 2));
+    const splitAt = t.messages.length - clampedKeep;
+    const older = t.messages.slice(0, splitAt);
+    const recent = t.messages.slice(splitAt);
+    const previousCompacted = older.reduce((acc, m) => acc + (m.isCompactSummary ? (m.compactedCount || 1) : 1), 0);
+
+    const summaryMsg: ChatMessage = {
+      id: `msg_cmp_${crypto.randomBytes(6).toString("hex")}`,
+      role: "assistant",
+      content: summaryText.trim(),
+      isCompactSummary: true,
+      compactedCount: previousCompacted,
+      createdAt: Date.now(),
+    };
+
+    t.messages = [summaryMsg, ...recent];
+    t.updatedAt = Date.now();
+    this.persist();
+    const afterTokens = estimateChatMessagesTokens(t.messages);
+    return {
+      thread: t,
+      compactedCount: previousCompacted,
+      beforeTokens,
+      afterTokens,
+    };
+  }
+
+  listAutomations(workspaceDir?: string): AutomationRule[] {
+    const all = this.data.automations || [];
+    const filtered = workspaceDir ? all.filter((r) => r.workspaceDir === workspaceDir) : all;
+    return [...filtered].sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  getAutomation(id: string): AutomationRule | undefined {
+    return (this.data.automations || []).find((r) => r.id === id);
+  }
+
+  upsertAutomation(input: AutomationRuleInput): AutomationRule {
+    const now = Date.now();
+    const all = this.data.automations || [];
+    const existing = input.id ? all.find((r) => r.id === input.id) : undefined;
+    const intervalMinutes = Math.max(1, Math.min(10_080, Math.round(Number(input.intervalMinutes) || 60)));
+    const enabled = input.enabled ?? existing?.enabled ?? false;
+    const rule: AutomationRule = {
+      id: existing?.id || `auto_${crypto.randomBytes(6).toString("hex")}`,
+      name: input.name.trim().slice(0, 120) || "Local Automation",
+      workspaceDir: input.workspaceDir,
+      kind: input.kind === "shell" ? "shell" : "agent",
+      prompt: input.prompt.trim().slice(0, 16_000),
+      intervalMinutes,
+      modelSpec: input.modelSpec || existing?.modelSpec || "xall-turbo/xallmi-lem:latest",
+      permissionMode: input.permissionMode || existing?.permissionMode || "workspace-write",
+      enabled,
+      lastRunAt: existing?.lastRunAt,
+      nextRunAt: enabled ? now + intervalMinutes * 60_000 : undefined,
+      lastStatus: existing?.lastStatus,
+      runs: existing?.runs || [],
+      createdAt: existing?.createdAt || now,
+      updatedAt: now,
+    };
+    const next = existing ? all.map((r) => (r.id === rule.id ? rule : r)) : [rule, ...all];
+    this.data.automations = next.slice(0, 50);
+    this.persist();
+    return rule;
+  }
+
+  deleteAutomation(id: string): boolean {
+    const all = this.data.automations || [];
+    const next = all.filter((r) => r.id !== id);
+    if (next.length === all.length) return false;
+    this.data.automations = next;
+    this.persist();
+    return true;
+  }
+
+  recordAutomationRun(
+    id: string,
+    patch: {
+      lastStatus: "running" | "done" | "error";
+      lastRunAt?: number;
+      nextRunAt?: number;
+      runLog?: AutomationRunLog;
+    },
+  ): AutomationRule | null {
+    const rule = this.getAutomation(id);
+    if (!rule) return null;
+    rule.lastStatus = patch.lastStatus;
+    if (patch.lastRunAt !== undefined) rule.lastRunAt = patch.lastRunAt;
+    if (patch.nextRunAt !== undefined) rule.nextRunAt = patch.nextRunAt;
+    if (patch.runLog) {
+      rule.runs = [patch.runLog, ...(rule.runs || [])].slice(0, 10);
+    }
+    rule.updatedAt = Date.now();
+    this.persist();
+    return rule;
   }
 }

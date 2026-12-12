@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Clock,
   Copy,
   File,
   FileCode2,
@@ -19,6 +20,7 @@ import {
   Play,
   Plug,
   Plus,
+  Power,
   Puzzle,
   RefreshCw,
   Search,
@@ -32,17 +34,24 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { parseUnifiedDiffLines, type ParsedDiffLine } from "../lib/diffReview";
 import type { UiStrings } from "../lib/i18n";
 import { renderMarkdownToRawHtml, safeSetHTML } from "../lib/sanitize";
 import type {
+  AutomationKind,
+  AutomationRule,
+  AutomationRuleInput,
   CodeFileDiff,
   CodeFileNode,
   CodeGitState,
+  DiffReviewComment,
   McpServerStatus,
+  PermissionMode,
   SideQuestionRecord,
   SkillEntry,
   WorkspaceArtifactEntry,
 } from "../lib/types";
+import { SelectMenu, type SelectOption } from "./SelectMenu";
 
 export type OverviewPanelView =
   | "overview"
@@ -50,6 +59,7 @@ export type OverviewPanelView =
   | "files"
   | "terminal"
   | "extensions"
+  | "automations"
   | "subagents"
   | "side-questions"
   | "background-tasks"
@@ -88,6 +98,15 @@ interface CodeOverviewPanelProps {
   sideQuestions: SideQuestionRecord[];
   shellTasks: ShellTaskRecord[];
   artifacts: WorkspaceArtifactEntry[];
+  automations: AutomationRule[];
+  diffBaseBranch: string;
+  onChangeDiffBaseBranch: (baseBranch: string) => void;
+  onSendDiffComments: (comments: DiffReviewComment[]) => void;
+  onSaveAutomation: (input: AutomationRuleInput) => Promise<AutomationRule>;
+  onDeleteAutomation: (id: string) => Promise<void>;
+  onRunAutomationNow: (id: string) => Promise<void>;
+  activeModelSpec: string;
+  activePermissionMode: PermissionMode;
   onRefreshWorkspace: () => void;
   onCollapseInspector: () => void;
   onOpenMcpSettings: () => void;
@@ -238,6 +257,15 @@ export function CodeOverviewPanel({
   sideQuestions,
   shellTasks,
   artifacts,
+  automations,
+  diffBaseBranch,
+  onChangeDiffBaseBranch,
+  onSendDiffComments,
+  onSaveAutomation,
+  onDeleteAutomation,
+  onRunAutomationNow,
+  activeModelSpec,
+  activePermissionMode,
   onRefreshWorkspace,
   onCollapseInspector,
   onOpenMcpSettings,
@@ -264,6 +292,19 @@ export function CodeOverviewPanel({
   const [selectedDiffFile, setSelectedDiffFile] = useState<string>("__all__");
   const [confirmDiscardPath, setConfirmDiscardPath] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [reviewComments, setReviewComments] = useState<DiffReviewComment[]>([]);
+  const [commentingLineIdx, setCommentingLineIdx] = useState<number | null>(null);
+  const [commentDraft, setCommentDraft] = useState("");
+
+  // Automations state
+  const [creatingAuto, setCreatingAuto] = useState(false);
+  const [autoName, setAutoName] = useState("");
+  const [autoKind, setAutoKind] = useState<AutomationKind>("agent");
+  const [autoInterval, setAutoInterval] = useState<string>("60");
+  const [autoPerm, setAutoPerm] = useState<PermissionMode>(activePermissionMode);
+  const [autoPrompt, setAutoPrompt] = useState("");
+  const [busyAutoId, setBusyAutoId] = useState<string | null>(null);
+  const [autoError, setAutoError] = useState("");
 
   // Files state
   const [fileFilter, setFileFilter] = useState("");
@@ -330,6 +371,72 @@ export function CodeOverviewPanel({
       : (gitState?.files || []).find((f) => f.path === selectedDiffFile) || null;
   const displayedDiffText =
     selectedDiffFile === "__all__" ? gitState?.diff || "" : activeFileDiffObj?.diff || "";
+  const parsedDiffLines = useMemo<ParsedDiffLine[]>(
+    () =>
+      parseUnifiedDiffLines(
+        displayedDiffText,
+        selectedDiffFile === "__all__" ? "" : selectedDiffFile,
+      ),
+    [displayedDiffText, selectedDiffFile],
+  );
+  const diffBaseOptions = useMemo<Array<SelectOption<string>>>(() => {
+    const opts: Array<SelectOption<string>> = [
+      { value: "", label: t.diffScopeUncommitted },
+    ];
+    for (const br of gitState?.baseBranches || []) {
+      opts.push({
+        value: br,
+        label: `${t.diffScopeBasePrefix}: ${br}`,
+        description: `git diff ${br}...HEAD`,
+      });
+    }
+    return opts;
+  }, [gitState?.baseBranches, t.diffScopeBasePrefix, t.diffScopeUncommitted]);
+
+  const handleSaveInlineComment = (line: ParsedDiffLine) => {
+    const body = commentDraft.trim();
+    if (!body || !line.filePath) return;
+    const lineNumber = line.newLine ?? line.oldLine ?? 1;
+    const side: "new" | "old" = line.kind === "del" ? "old" : "new";
+    const entry: DiffReviewComment = {
+      id: `cmt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      filePath: line.filePath,
+      lineNumber,
+      side,
+      codeLine: line.text.replace(/^[+-]/, ""),
+      comment: body,
+      createdAt: Date.now(),
+    };
+    setReviewComments((prev) => [...prev, entry]);
+    setCommentDraft("");
+    setCommentingLineIdx(null);
+  };
+
+  const handleCreateAutomation = async () => {
+    if (!workspaceDir || !autoPrompt.trim()) return;
+    setAutoError("");
+    setBusyAutoId("__create__");
+    try {
+      await onSaveAutomation({
+        name: autoName.trim() || (autoKind === "shell" ? "Scheduled Shell Task" : "Scheduled Agent Task"),
+        workspaceDir,
+        kind: autoKind,
+        prompt: autoPrompt.trim(),
+        intervalMinutes: Number(autoInterval) || 60,
+        modelSpec: activeModelSpec,
+        permissionMode: autoPerm,
+        enabled: true,
+      });
+      setAutoName("");
+      setAutoPrompt("");
+      setCreatingAuto(false);
+    } catch (err) {
+      setAutoError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAutoId(null);
+    }
+  };
+
   const fileLines = useMemo(() => (fileContent ? fileContent.split("\n") : []), [fileContent]);
 
   const activeShellTask =
@@ -440,6 +547,7 @@ export function CodeOverviewPanel({
     files: t.ovFiles,
     terminal: t.ovTerminal,
     extensions: t.ovExtensions,
+    automations: `${t.ovAutomations} (${automations.length})`,
     subagents: `${t.ovSubagents} (${subagents.length})`,
     "side-questions": `${t.ovSideQuestions} (${sideQuestions.length})`,
     "background-tasks": `${t.ovBackgroundTasks} (${shellTasks.length})`,
@@ -518,6 +626,20 @@ export function CodeOverviewPanel({
               </span>
               <span className="ov-nav-right">
                 {extensionsTotalCount > 0 ? <span className="ov-count">{extensionsTotalCount}</span> : null}
+                <ChevronRight size={14} className="ov-icon" />
+              </span>
+            </button>
+
+            <button type="button" className="ov-nav-row" onClick={() => onChangeView("automations")}>
+              <span className="ov-nav-left">
+                <Clock size={15} className="ov-icon" />
+                <span>{t.ovAutomations}</span>
+              </span>
+              <span className="ov-nav-right">
+                {automations.filter((a) => a.enabled).length > 0 ? (
+                  <span className="health-dot ok" />
+                ) : null}
+                {automations.length > 0 ? <span className="ov-count">{automations.length}</span> : null}
                 <ChevronRight size={14} className="ov-icon" />
               </span>
             </button>
@@ -790,12 +912,41 @@ export function CodeOverviewPanel({
               <Plus size={14} />
             </button>
           ) : null}
+          {view === "automations" ? (
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => {
+                setAutoPerm(activePermissionMode);
+                setCreatingAuto((v) => !v);
+              }}
+              title={t.automationsCreateTitle}
+            >
+              <Plus size={14} />
+            </button>
+          ) : null}
         </div>
       </header>
 
       {/* DRILL-DOWN: REVIEW (Git Diff or Non-Git Snapshot Diff) */}
       {view === "review" ? (
         <div key="review" className="code-inspector-body tab-stage">
+          {gitState?.isGitRepo && diffBaseOptions.length > 1 ? (
+            <div className="diff-scope-bar">
+              <GitBranch size={13} color="var(--accent)" />
+              <SelectMenu
+                value={diffBaseBranch}
+                options={diffBaseOptions}
+                onChange={(next) => {
+                  setSelectedDiffFile("__all__");
+                  setCommentingLineIdx(null);
+                  onChangeDiffBaseBranch(next);
+                }}
+                ariaLabel={t.ovReview}
+                placement="down"
+              />
+            </div>
+          ) : null}
           {gitState && !gitState.isGitRepo ? (
             <div className="snapshot-mode-bar">
               <div className="snapshot-mode-row">
@@ -966,23 +1117,147 @@ export function CodeOverviewPanel({
                 {!displayedDiffText ? (
                   <div className="code-inspector-empty">{t.codeNoDiffForFile}</div>
                 ) : (
-                  displayedDiffText.split("\n").map((line, idx) => {
+                  parsedDiffLines.map((line) => {
                     const cls =
-                      line.startsWith("+") && !line.startsWith("+++")
+                      line.kind === "add"
                         ? "add"
-                        : line.startsWith("-") && !line.startsWith("---")
+                        : line.kind === "del"
                           ? "del"
-                          : line.startsWith("@@") || line.startsWith("diff --git")
+                          : line.kind === "hunk"
                             ? "hunk"
                             : "";
+                    const lineNo = line.newLine ?? line.oldLine;
+                    const lineSide: "new" | "old" = line.kind === "del" ? "old" : "new";
+                    const attachedComments =
+                      line.commentable && lineNo !== null
+                        ? reviewComments.filter(
+                            (c) =>
+                              c.filePath === line.filePath &&
+                              c.lineNumber === lineNo &&
+                              c.side === lineSide,
+                          )
+                        : [];
+                    const isEditing = commentingLineIdx === line.index;
+
                     return (
-                      <span key={idx} className={`diff-line ${cls}`}>
-                        {line || " "}
-                      </span>
+                      <div key={line.index} className="diff-line-wrap">
+                        <div className={`diff-line diff-line-interactive ${cls}`}>
+                          <span className="diff-line-num">{lineNo ?? ""}</span>
+                          {line.commentable ? (
+                            <button
+                              type="button"
+                              className={`diff-line-comment-btn ${isEditing ? "active" : ""}`}
+                              onClick={() => {
+                                setCommentingLineIdx(isEditing ? null : line.index);
+                                setCommentDraft("");
+                              }}
+                              title={t.diffAddComment}
+                              aria-label={`${t.diffAddComment}: ${line.filePath}:${lineNo}`}
+                            >
+                              <Plus size={11} />
+                            </button>
+                          ) : (
+                            <span className="diff-line-comment-spacer" />
+                          )}
+                          <span className="diff-line-text">{line.text || " "}</span>
+                        </div>
+
+                        {attachedComments.map((cmt) => (
+                          <div key={cmt.id} className="diff-inline-comment">
+                            <span className="diff-inline-comment-loc">
+                              {cmt.filePath}:{cmt.lineNumber}
+                            </span>
+                            <span className="diff-inline-comment-body">{cmt.comment}</span>
+                            <button
+                              type="button"
+                              className="btn-ghost"
+                              style={{ padding: 2 }}
+                              onClick={() =>
+                                setReviewComments((prev) => prev.filter((item) => item.id !== cmt.id))
+                              }
+                              aria-label={t.removeItem(cmt.comment)}
+                            >
+                              <X size={12} />
+                            </button>
+                          </div>
+                        ))}
+
+                        {isEditing ? (
+                          <div className="diff-comment-editor">
+                            <input
+                              type="text"
+                              className="field-input"
+                              autoFocus
+                              value={commentDraft}
+                              onChange={(e) => setCommentDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  handleSaveInlineComment(line);
+                                } else if (e.key === "Escape") {
+                                  setCommentingLineIdx(null);
+                                  setCommentDraft("");
+                                }
+                              }}
+                              placeholder={t.diffCommentPlaceholder}
+                            />
+                            <button
+                              type="button"
+                              className="btn-primary"
+                              style={{ padding: "5px 10px", fontSize: 12 }}
+                              disabled={!commentDraft.trim()}
+                              onClick={() => handleSaveInlineComment(line)}
+                            >
+                              {t.diffCommentSave}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-ghost"
+                              style={{ padding: "5px 8px", fontSize: 12 }}
+                              onClick={() => {
+                                setCommentingLineIdx(null);
+                                setCommentDraft("");
+                              }}
+                            >
+                              {t.codeCancel}
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
                     );
                   })
                 )}
               </div>
+
+              {reviewComments.length > 0 ? (
+                <div className="diff-review-queue-bar">
+                  <span className="chip accent">{t.diffQueuedCount(reviewComments.length)}</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ fontSize: 12 }}
+                      onClick={() => setReviewComments([])}
+                    >
+                      {t.diffClearComments}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ padding: "5px 10px", fontSize: 12 }}
+                      onClick={() => {
+                        const batch = [...reviewComments];
+                        setReviewComments([]);
+                        setCommentingLineIdx(null);
+                        onSendDiffComments(batch);
+                      }}
+                    >
+                      <Send size={12} />
+                      <span>{t.diffSendCommentsToAgent}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
             </>
           )}
         </div>
@@ -1456,6 +1731,229 @@ export function CodeOverviewPanel({
               ) : null}
             </>
           )}
+        </div>
+      ) : null}
+
+      {/* DRILL-DOWN: AUTOMATIONS */}
+      {view === "automations" ? (
+        <div key="automations" className="ov-detail-body tab-stage">
+          <div className="ov-detail-scroll scroller" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {autoError ? (
+              <p role="alert" style={{ color: "var(--danger)", margin: 0, fontSize: 12 }}>
+                {autoError}
+              </p>
+            ) : null}
+
+            {creatingAuto ? (
+              <div className="auto-form-card">
+                <strong style={{ fontSize: 12.5 }}>{t.automationsCreateTitle}</strong>
+                <input
+                  type="text"
+                  className="field-input"
+                  value={autoName}
+                  onChange={(e) => setAutoName(e.target.value)}
+                  placeholder={t.automationsNamePlaceholder}
+                />
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <SelectMenu
+                    value={autoKind}
+                    options={[
+                      { value: "agent", label: t.automationsKindAgent },
+                      { value: "shell", label: t.automationsKindShell },
+                    ]}
+                    onChange={(v) => setAutoKind(v as AutomationKind)}
+                    ariaLabel={t.automationsCreateTitle}
+                    placement="down"
+                  />
+                  <SelectMenu
+                    value={autoInterval}
+                    options={[
+                      { value: "15", label: t.automationsNextRun(15) },
+                      { value: "60", label: t.automationsNextRun(60) },
+                      { value: "360", label: t.automationsNextRun(360) },
+                      { value: "1440", label: t.automationsNextRun(1440) },
+                    ]}
+                    onChange={setAutoInterval}
+                    ariaLabel={t.automationsIntervalLabel}
+                    placement="down"
+                  />
+                  <SelectMenu
+                    value={autoPerm}
+                    options={[
+                      { value: "read-only", label: t.permissionLabels["read-only"] },
+                      { value: "workspace-write", label: t.permissionLabels["workspace-write"] },
+                      { value: "full-auto", label: t.permissionLabels["full-auto"] },
+                    ]}
+                    onChange={(v) => setAutoPerm(v as PermissionMode)}
+                    ariaLabel={t.permissionModeLabel}
+                    placement="down"
+                  />
+                </div>
+                <textarea
+                  className="field-textarea scroller"
+                  rows={3}
+                  value={autoPrompt}
+                  onChange={(e) => setAutoPrompt(e.target.value)}
+                  placeholder={t.automationsPromptPlaceholder}
+                />
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={!workspaceDir || !autoPrompt.trim() || busyAutoId === "__create__"}
+                    onClick={() => void handleCreateAutomation()}
+                  >
+                    {t.automationsAddBtn}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setCreatingAuto(false)}
+                  >
+                    {t.codeCancel}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {automations.length === 0 && !creatingAuto ? (
+              <div className="code-inspector-empty" style={{ display: "flex", flexDirection: "column", gap: 10, alignItems: "center" }}>
+                <span>{t.automationsEmpty}</span>
+                {workspaceDir ? (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => {
+                      setAutoPerm(activePermissionMode);
+                      setCreatingAuto(true);
+                    }}
+                  >
+                    <Plus size={13} />
+                    {t.automationsCreateTitle}
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              automations.map((rule) => {
+                const isRunning = rule.lastStatus === "running" || busyAutoId === rule.id;
+                return (
+                  <article key={rule.id} className="auto-rule-card">
+                    <div className="auto-rule-head">
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                        <span
+                          className={`health-dot ${
+                            isRunning
+                              ? "warn pulse-dot"
+                              : rule.lastStatus === "error"
+                                ? "err"
+                                : rule.enabled
+                                  ? "ok"
+                                  : ""
+                          }`}
+                        />
+                        <strong className="auto-rule-name" title={rule.name}>
+                          {rule.name}
+                        </strong>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
+                        <button
+                          type="button"
+                          className={`btn-ghost ${rule.enabled ? "toggle-pill active" : ""}`}
+                          style={{ padding: "3px 6px", fontSize: 11 }}
+                          onClick={async () => {
+                            setAutoError("");
+                            setBusyAutoId(rule.id);
+                            try {
+                              await onSaveAutomation({
+                                id: rule.id,
+                                name: rule.name,
+                                workspaceDir: rule.workspaceDir,
+                                kind: rule.kind,
+                                prompt: rule.prompt,
+                                intervalMinutes: rule.intervalMinutes,
+                                modelSpec: rule.modelSpec,
+                                permissionMode: rule.permissionMode,
+                                enabled: !rule.enabled,
+                              });
+                            } catch (err) {
+                              setAutoError(err instanceof Error ? err.message : String(err));
+                            } finally {
+                              setBusyAutoId(null);
+                            }
+                          }}
+                          title={rule.enabled ? t.disable : t.enable}
+                        >
+                          <Power size={11} />
+                          <span>{rule.enabled ? t.disable : t.enable}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          style={{ padding: 4 }}
+                          disabled={isRunning}
+                          onClick={async () => {
+                            setAutoError("");
+                            setBusyAutoId(rule.id);
+                            try {
+                              await onRunAutomationNow(rule.id);
+                            } catch (err) {
+                              setAutoError(err instanceof Error ? err.message : String(err));
+                            } finally {
+                              setBusyAutoId(null);
+                            }
+                          }}
+                          title={t.automationsRunNow}
+                          aria-label={t.automationsRunNow}
+                        >
+                          <Play size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          style={{ padding: 4, color: "var(--danger)" }}
+                          onClick={() => void onDeleteAutomation(rule.id)}
+                          aria-label={t.removeItem(rule.name)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="auto-rule-meta">
+                      <span className="chip">{rule.kind === "shell" ? t.automationsKindShell : t.automationsKindAgent}</span>
+                      <span className="chip">{t.automationsNextRun(rule.intervalMinutes)}</span>
+                      <span className="chip">{t.permissionLabels[rule.permissionMode]}</span>
+                    </div>
+
+                    <p className="auto-rule-prompt">{rule.prompt}</p>
+
+                    {rule.runs && rule.runs.length > 0 ? (
+                      <details className="auto-rule-logs">
+                        <summary>
+                          {t.automationsLogsTitle} ({rule.runs.length}) ·{" "}
+                          {rule.runs[0].status === "done" ? "OK" : `exit ${rule.runs[0].exitCode ?? 1}`}
+                        </summary>
+                        <div className="auto-log-list">
+                          {rule.runs.slice(0, 4).map((log) => (
+                            <div key={log.id} className="auto-log-item">
+                              <div className="auto-log-head">
+                                <span className={`health-dot ${log.status === "done" ? "ok" : "err"}`} />
+                                <span>{new Date(log.startedAt).toLocaleTimeString()}</span>
+                                <span>{((log.finishedAt - log.startedAt) / 1000).toFixed(1)}s</span>
+                              </div>
+                              <pre className="scroller">{log.output}</pre>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    ) : (
+                      <span className="auto-rule-never">{t.automationsNeverRan}</span>
+                    )}
+                  </article>
+                );
+              })
+            )}
+          </div>
         </div>
       ) : null}
 

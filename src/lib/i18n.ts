@@ -340,6 +340,50 @@ export interface UiStrings {
   comparePlaceholder: string;
   runCompare: string;
   continueWithWinner: string;
+
+  // v0.3.0: Workspace Memory (AGENTS.md), Permissions, Checkpoints, Compact/Status, Diff Comments & Automations
+  agentsMdLabel: string;
+  agentsMdLoaded: string;
+  agentsMdMissing: string;
+  agentsMdEditorTitle: string;
+  agentsMdRepoTab: string;
+  agentsMdGlobalTab: string;
+  agentsMdGenerateBtn: string;
+  agentsMdSaveBtn: string;
+  agentsMdSavedNotice: string;
+  agentsMdHint: string;
+  permissionModeLabel: string;
+  permissionLabels: Record<"read-only" | "workspace-write" | "full-auto", string>;
+  permissionDescriptions: Record<"read-only" | "workspace-write" | "full-auto", string>;
+  homeFullAutoBadge: string;
+  undoCheckpointBtn: string;
+  undoRolledBackBadge: string;
+  undoRunningLabel: string;
+  contextUsageTitle: (used: string, limit: string, pct: number) => string;
+  compactingNow: string;
+  compactDoneToast: (count: number, before: string, after: string) => string;
+  compactNothingToDo: string;
+  diffScopeUncommitted: string;
+  diffScopeBasePrefix: string;
+  diffAddComment: string;
+  diffCommentPlaceholder: string;
+  diffCommentSave: string;
+  diffQueuedCount: (n: number) => string;
+  diffSendCommentsToAgent: string;
+  diffClearComments: string;
+  ovAutomations: string;
+  automationsEmpty: string;
+  automationsCreateTitle: string;
+  automationsNamePlaceholder: string;
+  automationsPromptPlaceholder: string;
+  automationsKindAgent: string;
+  automationsKindShell: string;
+  automationsIntervalLabel: string;
+  automationsAddBtn: string;
+  automationsRunNow: string;
+  automationsNeverRan: string;
+  automationsNextRun: (mins: number) => string;
+  automationsLogsTitle: string;
 }
 
 function ruFilesWord(n: number): string {
@@ -789,6 +833,57 @@ const RU: UiStrings = {
   comparePlaceholder: "Сравнить ответы двух моделей (Enter — запуск, Shift+Enter — перенос)...",
   runCompare: "Сравнить",
   continueWithWinner: "Продолжить в чате",
+
+  agentsMdLabel: "AGENTS.md",
+  agentsMdLoaded: "Память проекта активна",
+  agentsMdMissing: "Создать AGENTS.md",
+  agentsMdEditorTitle: "Память проекта — AGENTS.md",
+  agentsMdRepoTab: "Репозиторий (AGENTS.md)",
+  agentsMdGlobalTab: "Глобально (~/.config/xall/AGENTS.md)",
+  agentsMdGenerateBtn: "Сгенерировать (/init)",
+  agentsMdSaveBtn: "Сохранить",
+  agentsMdSavedNotice: "Сохранено",
+  agentsMdHint: "Инструкции из AGENTS.md автоматически подмешиваются в новые запуски XaLL Code.",
+  permissionModeLabel: "Режим доступа",
+  permissionLabels: {
+    "read-only": "Только чтение",
+    "workspace-write": "Запись в проект",
+    "full-auto": "Полный автомат",
+  },
+  permissionDescriptions: {
+    "read-only": "Анализ, ревью и планы — запись файлов и shell заблокированы",
+    "workspace-write": "Правки в проекте + подтверждение shell-команд",
+    "full-auto": "Автономное выполнение (авто-worktree в Git; защита ~ dotfiles)",
+  },
+  homeFullAutoBadge: "Защита ~ активна",
+  undoCheckpointBtn: "Откатить",
+  undoRolledBackBadge: "Откачено",
+  undoRunningLabel: "Откат...",
+  contextUsageTitle: (used, limit, pct) => `Контекст: ${used} / ${limit} (${pct}%) — нажмите для /status`,
+  compactingNow: "Сжатие контекста...",
+  compactDoneToast: (count, before, after) => `Сжато сообщений: ${count} (${before} → ${after} токенов)`,
+  compactNothingToDo: "В диалоге пока слишком мало сообщений для сжатия (нужно минимум 3).",
+  diffScopeUncommitted: "Незакоммиченные",
+  diffScopeBasePrefix: "База",
+  diffAddComment: "Комментарий к строке",
+  diffCommentPlaceholder: "Что исправить или проверить на этой строке?",
+  diffCommentSave: "Добавить",
+  diffQueuedCount: (n) => `${n} ${n === 1 ? "замечание" : n >= 2 && n <= 4 ? "замечания" : "замечаний"}`,
+  diffSendCommentsToAgent: "Отправить агенту",
+  diffClearComments: "Очистить",
+  ovAutomations: "Автоматизации",
+  automationsEmpty: "Локальных расписаний пока нет. Создайте фоновую проверку тестов, линтера или ревью по таймеру.",
+  automationsCreateTitle: "Новая автоматизация",
+  automationsNamePlaceholder: "Название (например, Проверка тестов)",
+  automationsPromptPlaceholder: "Промпт для агента или bash-команда...",
+  automationsKindAgent: "Агент XaLL Code",
+  automationsKindShell: "Shell-команда",
+  automationsIntervalLabel: "Интервал",
+  automationsAddBtn: "Создать",
+  automationsRunNow: "Запустить сейчас",
+  automationsNeverRan: "Ещё не запускалась",
+  automationsNextRun: (mins) => (mins < 60 ? `каждые ${mins} мин` : `каждые ${Math.round(mins / 60)} ч`),
+  automationsLogsTitle: "История запусков",
 };
 
 const EN: UiStrings = {
@@ -1214,6 +1309,57 @@ const EN: UiStrings = {
   comparePlaceholder: "Compare two models side-by-side (Enter to run, Shift+Enter for newline)...",
   runCompare: "Compare",
   continueWithWinner: "Continue in Chat",
+
+  agentsMdLabel: "AGENTS.md",
+  agentsMdLoaded: "Project memory active",
+  agentsMdMissing: "Create AGENTS.md",
+  agentsMdEditorTitle: "Project Memory — AGENTS.md",
+  agentsMdRepoTab: "Workspace (AGENTS.md)",
+  agentsMdGlobalTab: "Global (~/.config/xall/AGENTS.md)",
+  agentsMdGenerateBtn: "Generate (/init)",
+  agentsMdSaveBtn: "Save",
+  agentsMdSavedNotice: "Saved",
+  agentsMdHint: "Instructions in AGENTS.md are injected automatically into new XaLL Code sessions.",
+  permissionModeLabel: "Permissions",
+  permissionLabels: {
+    "read-only": "Read-Only",
+    "workspace-write": "Workspace-Write",
+    "full-auto": "Full-Auto",
+  },
+  permissionDescriptions: {
+    "read-only": "Inspect, plan & review only — edits and shell blocked",
+    "workspace-write": "Edit inside workspace + confirm shell commands",
+    "full-auto": "Autonomous execution (auto-worktree in Git; ~ dotfiles protected)",
+  },
+  homeFullAutoBadge: "~ Guard active",
+  undoCheckpointBtn: "Undo",
+  undoRolledBackBadge: "Rolled back",
+  undoRunningLabel: "Rolling back...",
+  contextUsageTitle: (used, limit, pct) => `Context: ${used} / ${limit} (${pct}%) — click for /status`,
+  compactingNow: "Compacting context...",
+  compactDoneToast: (count, before, after) => `Compacted ${count} messages (${before} → ${after} tokens)`,
+  compactNothingToDo: "Too few messages to compact yet (at least 3 required).",
+  diffScopeUncommitted: "Uncommitted",
+  diffScopeBasePrefix: "Base",
+  diffAddComment: "Add line review comment",
+  diffCommentPlaceholder: "What should the agent fix or check on this line?",
+  diffCommentSave: "Add",
+  diffQueuedCount: (n) => `${n} ${n === 1 ? "comment" : "comments"}`,
+  diffSendCommentsToAgent: "Send to Agent",
+  diffClearComments: "Clear",
+  ovAutomations: "Automations",
+  automationsEmpty: "No local automations yet. Schedule recurring test checks, lints, or agent reviews.",
+  automationsCreateTitle: "New automation",
+  automationsNamePlaceholder: "Name (e.g. Hourly test check)",
+  automationsPromptPlaceholder: "Agent prompt or shell command...",
+  automationsKindAgent: "XaLL Code Agent",
+  automationsKindShell: "Shell Command",
+  automationsIntervalLabel: "Interval",
+  automationsAddBtn: "Create",
+  automationsRunNow: "Run now",
+  automationsNeverRan: "Never ran",
+  automationsNextRun: (mins) => (mins < 60 ? `every ${mins}m` : `every ${Math.round(mins / 60)}h`),
+  automationsLogsTitle: "Run history",
 };
 
 export function getStrings(lang: AppLanguage | undefined): UiStrings {

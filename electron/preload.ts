@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import type {
   AppSettings,
   Attachment,
+  AutomationRule,
   CodeRunEvent,
   CompareStreamEvent,
   EffortLevel,
@@ -54,6 +55,7 @@ const bridge: Omit<XaLLDesktopBridge, "promoteQuickPrompt" | "closeQuickWindow">
   createCodeSession: (opts) => ipcRenderer.invoke("code-session:create", opts),
   updateCodeSession: (sessionId, patch) => ipcRenderer.invoke("code-session:update", sessionId, patch),
   deleteCodeSession: (sessionId) => ipcRenderer.invoke("code-session:delete", sessionId),
+  compactThread: (params) => ipcRenderer.invoke("thread:compact", params),
 
   createProject: (input) => ipcRenderer.invoke("project:create", input),
   updateProject: (projectId, patch) => ipcRenderer.invoke("project:update", projectId, patch),
@@ -100,10 +102,25 @@ const bridge: Omit<XaLLDesktopBridge, "promoteQuickPrompt" | "closeQuickWindow">
   activateWorkspaceDir: (dir) => ipcRenderer.invoke("code:activate-dir", dir),
   getWorkspaceTree: (dir: string) => ipcRenderer.invoke("code:tree", dir),
   readWorkspaceFile: (filePath: string) => ipcRenderer.invoke("code:read-file", filePath),
-  getWorkspaceGit: (dir: string) => ipcRenderer.invoke("code:git", dir),
+  getWorkspaceGit: (dir: string, baseBranch?: string) => ipcRenderer.invoke("code:git", dir, baseBranch),
   discardWorkspaceFile: (dir: string, relPath: string) => ipcRenderer.invoke("code:discard-file", dir, relPath),
   resetWorkspaceBaseline: (dir: string) => ipcRenderer.invoke("code:reset-baseline", dir),
   initWorkspaceGit: (dir: string) => ipcRenderer.invoke("code:init-git", dir),
+  getWorkspaceInstructions: (dir: string) => ipcRenderer.invoke("code:instructions-get", dir),
+  saveWorkspaceInstructions: (params) => ipcRenderer.invoke("code:instructions-save", params),
+  initWorkspaceInstructions: (dir: string, save?: boolean) => ipcRenderer.invoke("code:instructions-init", dir, save),
+  listCheckpoints: (dir: string) => ipcRenderer.invoke("code:checkpoints-list", dir),
+  rollbackCheckpoint: (dir: string, checkpointId: string) =>
+    ipcRenderer.invoke("code:checkpoint-rollback", dir, checkpointId),
+  listAutomations: (workspaceDir?: string) => ipcRenderer.invoke("automations:list", workspaceDir),
+  saveAutomation: (input) => ipcRenderer.invoke("automations:save", input),
+  deleteAutomation: (id: string) => ipcRenderer.invoke("automations:delete", id),
+  runAutomationNow: (id: string) => ipcRenderer.invoke("automations:run-now", id),
+  onAutomationsChanged: (cb: (rules: AutomationRule[]) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: AutomationRule[]) => cb(payload);
+    ipcRenderer.on("automations:changed", listener);
+    return () => ipcRenderer.removeListener("automations:changed", listener);
+  },
   runCodeAgent: (params) => ipcRenderer.invoke("code:run", params),
   stopCodeAgent: (runId: string) => ipcRenderer.invoke("code:stop", runId),
   onCodeRunEvent: (cb: (ev: CodeRunEvent) => void) => {
