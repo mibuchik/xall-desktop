@@ -17,7 +17,7 @@ if [[ "$TAG" == "latest" ]]; then
   TAG="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
 fi
 VER="${TAG#v}"
-ASSET="XaLL-Desktop-${VER}-linux-x64.AppImage"
+ASSET="XaLL-Desktop-${VER}-linux-x86_64.AppImage"
 BASE="https://github.com/$REPO/releases/download/$TAG"
 
 TMP_DIR="$(mktemp -d)"

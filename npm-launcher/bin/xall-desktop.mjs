@@ -97,7 +97,7 @@ Usage:
 
   const dir = cacheRoot();
   if (platform === "linux") {
-    const asset = `XaLL-Desktop-${VERSION}-linux-x64.AppImage`;
+    const asset = `XaLL-Desktop-${VERSION}-linux-x86_64.AppImage`;
     const binPath = path.join(dir, asset);
     if (!fs.existsSync(binPath)) {
       await downloadVerified(asset, binPath);
