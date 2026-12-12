@@ -7,7 +7,7 @@ export type EffortLevel =
   | "ultra"
   | "over_ultra";
 
-export type NavTab = "chat" | "projects" | "code" | "store";
+export type NavTab = "chat" | "compare" | "projects" | "models" | "code" | "store";
 
 export type SkillInstallScope = "global" | "repo";
 
@@ -34,6 +34,26 @@ export interface ToolCallRecord {
   status: "running" | "done" | "error";
 }
 
+export interface MessageMetrics {
+  ttftMs?: number;
+  durationMs?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  tokensPerSec?: number;
+  isLocal?: boolean;
+}
+
+export interface RagCitation {
+  id: string;
+  fileId: string;
+  fileName: string;
+  startLine: number;
+  endLine: number;
+  page?: number;
+  score: number;
+  snippet: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -42,6 +62,8 @@ export interface ChatMessage {
   thinkingMs?: number;
   attachments?: Attachment[];
   toolCalls?: ToolCallRecord[];
+  ragCitations?: RagCitation[];
+  metrics?: MessageMetrics;
   model?: string;
   effort?: EffortLevel;
   createdAt: number;
@@ -51,6 +73,8 @@ export interface ChatThread {
   id: string;
   title: string;
   projectId: string | null;
+  forkedFromThreadId?: string;
+  forkedFromMessageId?: string;
   model: string;
   effort: EffortLevel;
   megaThink: boolean;
@@ -74,6 +98,8 @@ export interface Project {
   description: string;
   systemPrompt: string;
   files: ProjectFile[];
+  ragEnabled?: boolean;
+  folderPath?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -157,6 +183,7 @@ export interface ExternalApiTestResult {
 export interface AppSettings {
   apiUrl: string;
   keyPath: string;
+  modelsDir?: string;
   defaultModel: string;
   defaultEffort: EffortLevel;
   megaThink: boolean;
@@ -177,6 +204,100 @@ export interface ApiHealth {
   error?: string;
 }
 
+export interface GpuTelemetry {
+  id: number;
+  vendor: "nvidia" | "amd" | "unknown";
+  name: string;
+  totalMb: number;
+  usedMb: number;
+  freeMb: number;
+  utilPct?: number;
+  tempC?: number;
+}
+
+export type HardwareFitBadge = "ideal" | "hybrid" | "cpu-moe" | "tight" | "insufficient";
+
+export interface HardwareSnapshot {
+  gpus: GpuTelemetry[];
+  ramTotalGb: number;
+  ramUsedGb: number;
+  ramFreeGb: number;
+  cpuCores: number;
+  platform: string;
+  arch: string;
+  recommendations: Record<string, { badge: HardwareFitBadge; noteRu: string; noteEn: string }>;
+  sampledAt: number;
+}
+
+export type NetworkAuditScope = "local" | "cloud" | "registry";
+
+export interface NetworkAuditEntry {
+  id: string;
+  ts: number;
+  host: string;
+  path: string;
+  method: string;
+  scope: NetworkAuditScope;
+  status?: number;
+  bytesOut: number;
+  model?: string;
+}
+
+export interface NetworkAuditSnapshot {
+  localRequests: number;
+  cloudRequests: number;
+  cloudBytesOut: number;
+  registryRequests: number;
+  recent: NetworkAuditEntry[];
+}
+
+export interface ModelCatalogItem {
+  id: string;
+  name: string;
+  family: string;
+  quantLabel: string;
+  hfRepo: string;
+  filename: string;
+  downloadUrl: string;
+  sizeBytes: number;
+  sha256: string;
+  contextLabel: string;
+  speedLabel: string;
+  minVramGb: number;
+  minRamGb: number;
+  llamaCmd: string;
+  ollamaCmd: string;
+}
+
+export interface ModelDownloadProgress {
+  modelId: string;
+  status: "downloading" | "verifying" | "done" | "cancelled" | "error";
+  downloadedBytes: number;
+  totalBytes: number;
+  speedBps: number;
+  etaSec?: number;
+  localPath?: string;
+  error?: string;
+}
+
+export interface ModelItemStatus extends ModelCatalogItem {
+  installed: boolean;
+  localPath?: string;
+  localSizeBytes: number;
+  partialBytes: number;
+  activeProgress?: ModelDownloadProgress;
+}
+
+export interface CompareStreamEvent {
+  compareId: string;
+  slot: "a" | "b";
+  type: "queued" | "routed" | "thinking_delta" | "text_delta" | "done" | "error";
+  delta?: string;
+  routedModel?: string;
+  error?: string;
+  metrics?: MessageMetrics;
+}
+
 export interface StreamEvent {
   streamId: string;
   threadId: string;
@@ -186,11 +307,14 @@ export interface StreamEvent {
     | "tool_start"
     | "tool_result"
     | "routed"
+    | "rag_citations"
     | "done"
     | "error";
   delta?: string;
   routedModel?: string;
   toolCall?: ToolCallRecord;
+  ragCitations?: RagCitation[];
+  metrics?: MessageMetrics;
   error?: string;
   usage?: { input_tokens: number; output_tokens: number };
 }
@@ -373,8 +497,37 @@ export interface XaLLDesktopBridge {
   testExternalProvider(input: ExternalApiTestInput): Promise<ExternalApiTestResult>;
   createThread(opts?: { projectId?: string | null; title?: string; model?: string; effort?: EffortLevel }): Promise<ChatThread>;
   updateThread(threadId: string, patch: Partial<Pick<ChatThread, "title" | "projectId" | "model" | "effort" | "megaThink">>): Promise<ChatThread | null>;
+  forkThread(threadId: string, upToMessageId: string): Promise<ChatThread | null>;
+  promoteCompareWinner(params: {
+    prompt: string;
+    answer: string;
+    thinking?: string;
+    model: string;
+    effort: EffortLevel;
+    metrics?: MessageMetrics;
+    projectId?: string | null;
+  }): Promise<ChatThread>;
   deleteThread(threadId: string): Promise<boolean>;
   deleteThreadArtifact(threadId: string, messageId: string, artifactId: string): Promise<ChatThread | null>;
+  compareModels(params: {
+    prompt: string;
+    modelA: string;
+    modelB: string;
+    effort: EffortLevel;
+    megaThink: boolean;
+    projectId?: string | null;
+  }): Promise<{ compareId: string; mode: "parallel" | "sequential" }>;
+  stopCompare(compareId: string): Promise<void>;
+  onCompareEvent(cb: (ev: CompareStreamEvent) => void): () => void;
+  getHardwareSnapshot(): Promise<HardwareSnapshot>;
+  getNetworkAudit(): Promise<NetworkAuditSnapshot>;
+  clearNetworkAudit(): Promise<NetworkAuditSnapshot>;
+  listOfficialModels(): Promise<{ modelsDir: string; models: ModelItemStatus[] }>;
+  pickModelsDir(): Promise<string | null>;
+  startModelDownload(modelId: string): Promise<ModelDownloadProgress>;
+  cancelModelDownload(modelId: string): Promise<boolean>;
+  deleteOfficialModel(modelId: string): Promise<boolean>;
+  onModelDownloadEvent(cb: (ev: ModelDownloadProgress) => void): () => void;
   createCodeSession(opts?: {
     workspaceDir?: string;
     title?: string;
@@ -394,9 +547,14 @@ export interface XaLLDesktopBridge {
   ): Promise<CodeSession | null>;
   deleteCodeSession(sessionId: string): Promise<boolean>;
   createProject(input: { name: string; description: string; systemPrompt: string }): Promise<Project>;
-  updateProject(projectId: string, patch: Partial<Pick<Project, "name" | "description" | "systemPrompt">>): Promise<Project | null>;
+  updateProject(
+    projectId: string,
+    patch: Partial<Pick<Project, "name" | "description" | "systemPrompt" | "ragEnabled">>,
+  ): Promise<Project | null>;
   deleteProject(projectId: string): Promise<boolean>;
   pickProjectFiles(projectId: string): Promise<Project | null>;
+  pickProjectFolder(projectId: string): Promise<{ project: Project | null; addedCount: number; skippedCount: number }>;
+  searchProjectRag(projectId: string, query: string, topK?: number): Promise<RagCitation[]>;
   removeProjectFile(projectId: string, fileId: string): Promise<Project | null>;
   sendMessage(params: {
     threadId: string;

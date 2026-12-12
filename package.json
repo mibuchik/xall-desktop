@@ -1,6 +1,6 @@
 {
   "name": "xall-desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Cross-platform Linux (Wayland/X11) & Windows AI workspace for XaLLmi LeM, XaLLmi HoM, XaLLbi IoN, and XaLLbi CoM, with Chat, Artifacts, Projects, Code, local MCP, and Quick Entry",
   "license": "AGPL-3.0-or-later",
@@ -29,7 +29,8 @@
     "lucide-react": "^0.511.0",
     "marked": "^15.0.7",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "unpdf": "^3.1.0"
   },
   "devDependencies": {
     "@types/dompurify": "^3.2.0",

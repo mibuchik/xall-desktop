@@ -13,10 +13,14 @@ import type {
   ExternalApiProtocol,
   ExternalApiProvider,
   ExternalApiTestResult,
+  MessageMetrics,
   Project,
+  RagCitation,
   StreamEvent,
   ToolCallRecord,
 } from "../src/lib/types";
+import type { NetworkAuditLog } from "./networkAudit";
+import { buildRagContextBlock } from "./ragIndex";
 
 const XALL_LEM_IDENTITY_ANCHOR = [
   "Ты — XaLLmi LeM (9B), автономный ИИ-инженер по коду, архитектуре и интерфейсам от компании XaLL AI, работающий локально в XaLL Desktop.",
@@ -61,27 +65,69 @@ const ARTIFACT_HINT =
   '<xall-artifact identifier="slug" type="html|svg|mermaid|markdown|code" title="Short Title">...</xall-artifact> or standard fenced code blocks.';
 
 /**
- * Build the pure conversational system prompt for the Chat tab.
+ * Build the pure conversational system prompt for the Chat tab with optional local BM25 RAG retrieval.
  * Tools, subagents, skills, and MCP execution live exclusively in the Code tab.
  */
-export function buildChatSystemPrompt(model: string, project?: Project): string {
+export function buildChatSystemPromptWithRag(
+  model: string,
+  project?: Project,
+  userQuery = "",
+): { systemPrompt: string; citations: RagCitation[] } {
   const systemParts: string[] = [];
   if (isBuiltInXaLLModel(model)) {
     systemParts.push(buildModelIdentityAnchor(model));
   }
   systemParts.push(ARTIFACT_HINT);
+  let citations: RagCitation[] = [];
   if (project) {
     if (project.systemPrompt) {
       systemParts.push(`Project instructions (${project.name}):\n${project.systemPrompt}`);
     }
     if (project.files.length > 0) {
-      const filesBlock = project.files
-        .map((f) => `--- File: ${f.name} ---\n${f.content.slice(0, 24_000)}`)
-        .join("\n\n");
-      systemParts.push(`Project knowledge files:\n${filesBlock}`);
+      const rag = buildRagContextBlock(project, userQuery);
+      if (rag.contextBlock) {
+        systemParts.push(rag.contextBlock);
+      }
+      citations = rag.citations;
     }
   }
-  return systemParts.join("\n\n");
+  return { systemPrompt: systemParts.join("\n\n"), citations };
+}
+
+export function buildChatSystemPrompt(model: string, project?: Project, userQuery = ""): string {
+  return buildChatSystemPromptWithRag(model, project, userQuery).systemPrompt;
+}
+
+function computeStreamMetrics(params: {
+  startedAt: number;
+  firstTokenAt: number | null;
+  endedAt: number;
+  inputTokens: number;
+  outputTokens: number;
+  emittedChars: number;
+  isLocal: boolean;
+}): MessageMetrics {
+  const durationMs = Math.max(1, params.endedAt - params.startedAt);
+  const ttftMs = params.firstTokenAt !== null ? Math.max(1, params.firstTokenAt - params.startedAt) : undefined;
+  const estOutTokens =
+    params.outputTokens > 0
+      ? params.outputTokens
+      : params.emittedChars > 0
+        ? Math.max(1, Math.round(params.emittedChars / 3.4))
+        : 0;
+  const decodeMs =
+    params.firstTokenAt !== null && params.endedAt > params.firstTokenAt
+      ? Math.max(50, params.endedAt - params.firstTokenAt)
+      : durationMs;
+  const tokensPerSec = estOutTokens > 0 ? Number((estOutTokens / (decodeMs / 1000)).toFixed(1)) : undefined;
+  return {
+    ttftMs,
+    durationMs,
+    inputTokens: params.inputTokens > 0 ? params.inputTokens : undefined,
+    outputTokens: estOutTokens > 0 ? estOutTokens : undefined,
+    tokensPerSec,
+    isLocal: params.isLocal,
+  };
 }
 
 function readApiKey(keyPath: string): string | null {
@@ -306,9 +352,11 @@ function buildGeminiContents(
 export class XaLLApiClient {
   private controllers = new Map<string, AbortController>();
   private secrets?: SecretKeyResolver;
+  private audit?: NetworkAuditLog;
 
-  constructor(secrets?: SecretKeyResolver) {
+  constructor(secrets?: SecretKeyResolver, audit?: NetworkAuditLog) {
     this.secrets = secrets;
+    this.audit = audit;
   }
 
   async checkHealth(settings: AppSettings): Promise<ApiHealth> {
@@ -524,7 +572,14 @@ export class XaLLApiClient {
     history: ChatMessage[];
     project?: Project;
     onEvent: (ev: StreamEvent) => void;
-  }): Promise<{ content: string; thinking: string; toolCalls: ToolCallRecord[]; routedModel?: string }> {
+  }): Promise<{
+    content: string;
+    thinking: string;
+    toolCalls: ToolCallRecord[];
+    routedModel?: string;
+    metrics?: MessageMetrics;
+    ragCitations?: RagCitation[];
+  }> {
     const { streamId, threadId, settings, model, effort, megaThink, history, project, onEvent } = params;
 
     let externalTarget: { provider: ExternalApiProvider; modelId: string } | null = null;
@@ -538,7 +593,11 @@ export class XaLLApiClient {
 
     const ctrl = new AbortController();
     this.controllers.set(streamId, ctrl);
-    const systemPrompt = buildChatSystemPrompt(model, project);
+    const latestUserText = [...history].reverse().find((m) => m.role === "user")?.content || "";
+    const { systemPrompt, citations: ragCitations } = buildChatSystemPromptWithRag(model, project, latestUserText);
+    if (ragCitations.length > 0) {
+      onEvent({ streamId, threadId, type: "rag_citations", ragCitations });
+    }
 
     if (externalTarget) {
       return this.streamExternalConversation({
@@ -549,6 +608,7 @@ export class XaLLApiClient {
         effort,
         systemPrompt,
         history,
+        ragCitations,
         ctrl,
         onEvent,
       });
@@ -577,6 +637,8 @@ export class XaLLApiClient {
     let routedModel: string | undefined;
     const allToolCalls: ToolCallRecord[] = [];
     const finalUsage = { input_tokens: 0, output_tokens: 0 };
+    const startedAt = Date.now();
+    let firstTokenAt: number | null = null;
 
     try {
       const body: Record<string, unknown> = {
@@ -588,16 +650,25 @@ export class XaLLApiClient {
         system: systemPrompt,
         messages: anthMessages,
       };
+      const serialized = JSON.stringify(body);
+      const endpointUrl = `${base}/v1/messages`;
 
-      const resp = await fetch(`${base}/v1/messages`, {
+      const resp = await fetch(endpointUrl, {
         redirect: "error",
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "x-api-key": key,
         },
-        body: JSON.stringify(body),
+        body: serialized,
         signal: ctrl.signal,
+      });
+      this.audit?.record({
+        url: endpointUrl,
+        method: "POST",
+        status: resp.status,
+        bytesOut: Buffer.byteLength(serialized, "utf-8"),
+        model,
       });
 
       if (!resp.ok || !resp.body) {
@@ -629,9 +700,11 @@ export class XaLLApiClient {
           const d = ev.delta as Record<string, unknown> | undefined;
           if (!d) return;
           if (d.type === "thinking_delta" && typeof d.thinking === "string") {
+            if (firstTokenAt === null && d.thinking.length > 0) firstTokenAt = Date.now();
             fullThinking += d.thinking;
             onEvent({ streamId, threadId, type: "thinking_delta", delta: d.thinking });
           } else if (d.type === "text_delta" && typeof d.text === "string") {
+            if (firstTokenAt === null && d.text.length > 0) firstTokenAt = Date.now();
             fullText += d.text;
             onEvent({ streamId, threadId, type: "text_delta", delta: d.text });
           }
@@ -644,12 +717,30 @@ export class XaLLApiClient {
         }
       });
 
-      onEvent({ streamId, threadId, type: "done", usage: finalUsage });
-      return { content: fullText, thinking: fullThinking, toolCalls: allToolCalls, routedModel };
+      const metrics = computeStreamMetrics({
+        startedAt,
+        firstTokenAt,
+        endedAt: Date.now(),
+        inputTokens: finalUsage.input_tokens,
+        outputTokens: finalUsage.output_tokens,
+        emittedChars: fullText.length + fullThinking.length,
+        isLocal: true,
+      });
+      onEvent({ streamId, threadId, type: "done", usage: finalUsage, metrics });
+      return { content: fullText, thinking: fullThinking, toolCalls: allToolCalls, routedModel, metrics, ragCitations };
     } catch (err) {
       if (ctrl.signal.aborted) {
-        onEvent({ streamId, threadId, type: "done", usage: finalUsage });
-        return { content: fullText, thinking: fullThinking, toolCalls: allToolCalls, routedModel };
+        const metrics = computeStreamMetrics({
+          startedAt,
+          firstTokenAt,
+          endedAt: Date.now(),
+          inputTokens: finalUsage.input_tokens,
+          outputTokens: finalUsage.output_tokens,
+          emittedChars: fullText.length + fullThinking.length,
+          isLocal: true,
+        });
+        onEvent({ streamId, threadId, type: "done", usage: finalUsage, metrics });
+        return { content: fullText, thinking: fullThinking, toolCalls: allToolCalls, routedModel, metrics, ragCitations };
       }
       const message = errorText(err, key);
       onEvent({ streamId, threadId, type: "error", error: message });
@@ -667,18 +758,35 @@ export class XaLLApiClient {
     effort: EffortLevel;
     systemPrompt: string;
     history: ChatMessage[];
+    ragCitations?: RagCitation[];
     ctrl: AbortController;
     onEvent: (ev: StreamEvent) => void;
-  }): Promise<{ content: string; thinking: string; toolCalls: ToolCallRecord[]; routedModel?: string }> {
-    const { streamId, threadId, provider, modelId, effort, systemPrompt, history, ctrl, onEvent } = params;
+  }): Promise<{
+    content: string;
+    thinking: string;
+    toolCalls: ToolCallRecord[];
+    routedModel?: string;
+    metrics?: MessageMetrics;
+    ragCitations?: RagCitation[];
+  }> {
+    const { streamId, threadId, provider, modelId, effort, systemPrompt, history, ragCitations, ctrl, onEvent } = params;
     let apiKey = "";
     const routedModel = `${modelId} (${provider.name})`;
     const finalUsage = { input_tokens: 0, output_tokens: 0 };
     let fullText = "";
     let fullThinking = "";
+    const startedAt = Date.now();
+    let firstTokenAt: number | null = null;
+    let isLocalHost = false;
 
     try {
       const base = normalizeProviderEndpoint(provider.baseUrl, provider.protocol);
+      try {
+        const host = new URL(base).hostname.toLowerCase();
+        isLocalHost = host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+      } catch {
+        isLocalHost = false;
+      }
       apiKey = this.secrets?.getKey(provider.id, provider) || "";
       if (provider.hasKey && !apiKey) throw new Error("Approve or replace this provider key in Settings → API");
       onEvent({ streamId, threadId, type: "routed", routedModel });
@@ -693,19 +801,21 @@ export class XaLLApiClient {
           "anthropic-version": "2023-06-01",
         };
         const url = base.endsWith("/v1") ? `${base}/messages` : `${base}/v1/messages`;
+        const serialized = JSON.stringify({
+          model: modelId,
+          max_tokens: effort === "ultra_low" ? 2048 : 8192,
+          stream: true,
+          system: systemPrompt,
+          messages: buildAnthropicMessages(history),
+        });
         const resp = await fetch(url, {
           redirect: "error",
           method: "POST",
           headers,
-          body: JSON.stringify({
-            model: modelId,
-            max_tokens: effort === "ultra_low" ? 2048 : 8192,
-            stream: true,
-            system: systemPrompt,
-            messages: buildAnthropicMessages(history),
-          }),
+          body: serialized,
           signal: ctrl.signal,
         });
+        this.audit?.record({ url, method: "POST", status: resp.status, bytesOut: Buffer.byteLength(serialized, "utf-8"), model: routedModel });
         if (!resp.ok || !resp.body) {
           const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
           throw new Error(`${provider.name} API error (${resp.status}): ${safeApiText(errText, apiKey).slice(0, 300)}`);
@@ -726,9 +836,11 @@ export class XaLLApiClient {
             const d = ev.delta as Record<string, unknown> | undefined;
             if (!d) return;
             if (d.type === "thinking_delta" && typeof d.thinking === "string") {
+              if (firstTokenAt === null && d.thinking.length > 0) firstTokenAt = Date.now();
               fullThinking += d.thinking;
               onEvent({ streamId, threadId, type: "thinking_delta", delta: d.thinking });
             } else if (d.type === "text_delta" && typeof d.text === "string") {
+              if (firstTokenAt === null && d.text.length > 0) firstTokenAt = Date.now();
               fullText += d.text;
               onEvent({ streamId, threadId, type: "text_delta", delta: d.text });
             }
@@ -745,6 +857,13 @@ export class XaLLApiClient {
           throw new Error(`API key is required for ${provider.name}. Add it in Settings → API.`);
         }
         const url = `${base}/models/${encodeURIComponent(modelId)}:streamGenerateContent?alt=sse`;
+        const serialized = JSON.stringify({
+          ...(systemPrompt.trim() ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
+          contents: buildGeminiContents(history),
+          generationConfig: {
+            maxOutputTokens: effort === "ultra_low" ? 2048 : 8192,
+          },
+        });
         const resp = await fetch(url, {
           redirect: "error",
           method: "POST",
@@ -752,15 +871,10 @@ export class XaLLApiClient {
             "Content-Type": "application/json",
             "x-goog-api-key": apiKey,
           },
-          body: JSON.stringify({
-            ...(systemPrompt.trim() ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
-            contents: buildGeminiContents(history),
-            generationConfig: {
-              maxOutputTokens: effort === "ultra_low" ? 2048 : 8192,
-            },
-          }),
+          body: serialized,
           signal: ctrl.signal,
         });
+        this.audit?.record({ url, method: "POST", status: resp.status, bytesOut: Buffer.byteLength(serialized, "utf-8"), model: routedModel });
         if (!resp.ok || !resp.body) {
           const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
           throw new Error(`${provider.name} API error (${resp.status}): ${safeApiText(errText, apiKey).slice(0, 300)}`);
@@ -783,6 +897,7 @@ export class XaLLApiClient {
           const parts = candidates?.[0]?.content?.parts || [];
           for (const part of parts) {
             if (typeof part.text !== "string" || !part.text) continue;
+            if (firstTokenAt === null) firstTokenAt = Date.now();
             if (part.thought) {
               fullThinking += part.text;
               onEvent({ streamId, threadId, type: "thinking_delta", delta: part.text });
@@ -803,18 +918,21 @@ export class XaLLApiClient {
           "Content-Type": "application/json",
         };
         if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-        const resp = await fetch(`${base}/chat/completions`, {
+        const url = `${base}/chat/completions`;
+        const serialized = JSON.stringify({
+          model: modelId,
+          messages: buildOpenAiMessages(systemPrompt, history),
+          max_tokens: effort === "ultra_low" ? 2048 : 8192,
+          stream: true,
+        });
+        const resp = await fetch(url, {
           redirect: "error",
           method: "POST",
           headers,
-          body: JSON.stringify({
-            model: modelId,
-            messages: buildOpenAiMessages(systemPrompt, history),
-            max_tokens: effort === "ultra_low" ? 2048 : 8192,
-            stream: true,
-          }),
+          body: serialized,
           signal: ctrl.signal,
         });
+        this.audit?.record({ url, method: "POST", status: resp.status, bytesOut: Buffer.byteLength(serialized, "utf-8"), model: routedModel });
         if (!resp.ok || !resp.body) {
           const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
           throw new Error(`${provider.name} API error (${resp.status}): ${safeApiText(errText, apiKey).slice(0, 300)}`);
@@ -855,11 +973,13 @@ export class XaLLApiClient {
                 ? delta.reasoning
                 : "";
           if (reasonChunk) {
+            if (firstTokenAt === null) firstTokenAt = Date.now();
             fullThinking += reasonChunk;
             onEvent({ streamId, threadId, type: "thinking_delta", delta: reasonChunk });
           }
 
           if (typeof delta.content === "string" && delta.content) {
+            if (firstTokenAt === null) firstTokenAt = Date.now();
             for (const piece of splitter.push(delta.content)) {
               if (piece.kind === "thinking") {
                 fullThinking += piece.text;
@@ -882,12 +1002,30 @@ export class XaLLApiClient {
         }
       }
 
-      onEvent({ streamId, threadId, type: "done", usage: finalUsage });
-      return { content: fullText, thinking: fullThinking, toolCalls: [], routedModel };
+      const metrics = computeStreamMetrics({
+        startedAt,
+        firstTokenAt,
+        endedAt: Date.now(),
+        inputTokens: finalUsage.input_tokens,
+        outputTokens: finalUsage.output_tokens,
+        emittedChars: fullText.length + fullThinking.length,
+        isLocal: isLocalHost,
+      });
+      onEvent({ streamId, threadId, type: "done", usage: finalUsage, metrics });
+      return { content: fullText, thinking: fullThinking, toolCalls: [], routedModel, metrics, ragCitations };
     } catch (err) {
       if (ctrl.signal.aborted) {
-        onEvent({ streamId, threadId, type: "done", usage: finalUsage });
-        return { content: fullText, thinking: fullThinking, toolCalls: [], routedModel };
+        const metrics = computeStreamMetrics({
+          startedAt,
+          firstTokenAt,
+          endedAt: Date.now(),
+          inputTokens: finalUsage.input_tokens,
+          outputTokens: finalUsage.output_tokens,
+          emittedChars: fullText.length + fullThinking.length,
+          isLocal: isLocalHost,
+        });
+        onEvent({ streamId, threadId, type: "done", usage: finalUsage, metrics });
+        return { content: fullText, thinking: fullThinking, toolCalls: [], routedModel, metrics, ragCitations };
       }
       const message = errorText(err, apiKey);
       onEvent({ streamId, threadId, type: "error", error: message });

@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   BrainCircuit,
   Check,
   ChevronDown,
@@ -7,6 +8,7 @@ import {
   Copy,
   FileCode2,
   FolderKanban,
+  GitBranch,
   Layers,
   Plus,
   Sparkles,
@@ -22,7 +24,9 @@ import type {
   ChatMessage,
   ChatThread,
   ExternalApiProvider,
+  MessageMetrics,
   Project,
+  RagCitation,
   ToolCallRecord,
 } from "../lib/types";
 import { XaLLMark } from "./XaLLMark";
@@ -120,6 +124,48 @@ function ToolCallCard({ t, tc }: { t: UiStrings; tc: ToolCallRecord }) {
   );
 }
 
+function RagCitationsBlock({ t, citations }: { t: UiStrings; citations: RagCitation[] }) {
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const selected = citations.find((c) => c.id === activeId) || null;
+
+  return (
+    <div className="rag-citations-box">
+      <div className="rag-citations-row">
+        <span className="rag-citations-label">
+          <BookOpen size={12} color="var(--accent)" />
+          {t.ragSourcesCount(citations.length)}
+        </span>
+        {citations.map((c) => {
+          const loc = c.page ? `${c.fileName} · p.${c.page}` : `${c.fileName}:L${c.startLine}-${c.endLine}`;
+          return (
+            <button
+              key={c.id}
+              type="button"
+              className={`rag-cite-chip ${activeId === c.id ? "active" : ""}`}
+              onClick={() => setActiveId((prev) => (prev === c.id ? null : c.id))}
+            >
+              {loc}
+            </button>
+          );
+        })}
+      </div>
+      {selected ? (
+        <pre className="rag-cite-preview scroller">{selected.snippet}</pre>
+      ) : null}
+    </div>
+  );
+}
+
+function formatMessageTelemetry(m?: MessageMetrics): string {
+  if (!m) return "";
+  const parts: string[] = [];
+  if (m.tokensPerSec) parts.push(`${m.tokensPerSec} t/s`);
+  if (m.ttftMs) parts.push(`TTFT ${m.ttftMs < 1000 ? `${m.ttftMs} ms` : `${(m.ttftMs / 1000).toFixed(2)}s`}`);
+  if (m.outputTokens) parts.push(`${m.outputTokens} tok`);
+  if (m.isLocal !== undefined) parts.push(m.isLocal ? "Local" : "Cloud");
+  return parts.join(" · ");
+}
+
 const STARTER_ICONS = [Sparkles, Code2, Layers, FileCode2];
 
 interface ChatViewProps {
@@ -131,6 +177,7 @@ interface ChatViewProps {
   activeArtifactId: string | null;
   canCreateNewChat: boolean;
   onNewChat: () => void;
+  onForkFromMessage: (messageId: string) => void;
   onSelectArtifact: (art: ArtifactItem) => void;
   onQuickStarter: (prompt: string) => void;
 }
@@ -144,6 +191,7 @@ export function ChatView({
   activeArtifactId,
   canCreateNewChat,
   onNewChat,
+  onForkFromMessage,
   onSelectArtifact,
   onQuickStarter,
 }: ChatViewProps) {
@@ -173,6 +221,12 @@ export function ChatView({
       <div className="chat-topbar">
         <div className="chat-topbar-title">
           <h1>{displayTitle}</h1>
+          {thread.forkedFromThreadId ? (
+            <span className="chip">
+              <GitBranch size={11} />
+              {t.branchBadge}
+            </span>
+          ) : null}
           {project ? (
             <span className="chip accent">
               <FolderKanban size={11} />
@@ -311,6 +365,10 @@ export function ChatView({
                     </div>
                   ) : null}
 
+                  {msg.ragCitations && msg.ragCitations.length > 0 ? (
+                    <RagCitationsBlock t={t} citations={msg.ragCitations} />
+                  ) : null}
+
                   {msg.content && !(isStreaming && isLast) ? (
                     <div className="msg-actions">
                       <button
@@ -321,6 +379,20 @@ export function ChatView({
                         {copiedId === msg.id ? <Check size={13} color="var(--ok)" /> : <Copy size={13} />}
                         {copiedId === msg.id ? t.copied : t.copy}
                       </button>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => onForkFromMessage(msg.id)}
+                        title={t.forkFromHereHint}
+                      >
+                        <GitBranch size={13} />
+                        {t.forkFromHere}
+                      </button>
+                      {msg.metrics ? (
+                        <span className="telemetry-inline-pill">
+                          {formatMessageTelemetry(msg.metrics)}
+                        </span>
+                      ) : null}
                     </div>
                   ) : null}
                 </article>

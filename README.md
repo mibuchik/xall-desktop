@@ -52,9 +52,11 @@ In **Settings → API**, you can also configure OpenAI, Anthropic, Gemini, or a 
 
 ## Features
 
-- **Chat:** Streams reasoning and Markdown responses. Each thread has model and reasoning controls and supports file and image attachments.
+- **Chat & Branching:** Streams reasoning and Markdown responses with per-message telemetry (`tok/s`, `TTFT`, token count, `Local/Cloud` indicator), **Fork from here** conversation branching, and file/image attachments.
+- **Local Arena (Compare 2 Models):** Send one prompt across two models side-by-side (auto-sequential on single GPU, parallel with cloud providers), inspect live `tok/s` & `TTFT`, and promote the winner into a full chat thread.
+- **Models & Hardware Telemetry:** Live cross-platform GPU/VRAM & RAM monitor (`nvidia-smi` + Linux AMD sysfs), automatic hardware fit recommendations, zero-telemetry **Privacy Network Audit** log, and 1-click official `Xall-AI` Hugging Face GGUF downloads with resume & SHA-256 verification.
+- **Projects & Local RAG (BM25 + PDF):** Attach individual files or index entire local folders (`.md`, `.txt`, code, `.pdf` via pure-JS `unpdf` — zero Docker, zero native addons) with clickable `[file:Lstart-Lend]` / `[file · p.N]` citations.
 - **Artifacts:** Captures HTML, SVG, Mermaid, Markdown, and code. You can switch versions, view the source, copy it, or save it to a file. Mermaid previews render offline.
-- **Projects:** Attach reference files and reusable instructions to conversations.
 - **Code:** Open a folder to browse files, review Git changes or a folder snapshot, and stream the local coding agent. Code sessions retain their histories. Skills and local stdio MCP servers have separate management views; ordinary Chat does not execute MCP tools.
 - **Quick Entry:** Launch `xall-desktop --quick` for a floating prompt bar that hands off to a new chat. On Niri, add this binding to `~/.config/niri/config.kdl`:
 

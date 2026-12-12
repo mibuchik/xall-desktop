@@ -294,6 +294,52 @@ export interface UiStrings {
   quickPlaceholder: string;
   quickFooterHint: string;
   quickOpenAction: string;
+
+  // v0.2.0: Models, Hardware Telemetry, Network Audit, Compare & RAG
+  tabCompare: string;
+  tabModels: string;
+  branchBadge: string;
+  forkFromHere: string;
+  forkFromHereHint: string;
+  ragSourcesCount: (n: number) => string;
+  ragEnabledBadge: string;
+  ragDisabledBadge: string;
+  indexLocalFolder: string;
+  ragFolderImported: (added: number, skipped: number) => string;
+  ragTestPlaceholder: string;
+  ragTestButton: string;
+  modelsTitle: string;
+  modelsSubtitle: string;
+  gpuUnavailable: string;
+  networkAuditTitle: string;
+  zeroCloudBadge: string;
+  cloudRequestsCount: (n: number) => string;
+  localRequestsLabel: string;
+  registryRequestsLabel: string;
+  cloudRequestsLabel: string;
+  inspectLog: string;
+  hideLog: string;
+  clearLog: string;
+  noNetworkEvents: string;
+  modelsFolderLabel: string;
+  changeFolder: string;
+  modelInstalled: string;
+  downloadModel: string;
+  resumeDownload: string;
+  cancelDownload: string;
+  deleteModel: string;
+  verifyingSha256: string;
+  downloadError: string;
+  compareTitle: string;
+  compareSubtitle: string;
+  compareModeSequential: string;
+  compareModeParallel: string;
+  compareQueued: string;
+  compareQueuedHint: string;
+  compareEmptySlot: string;
+  comparePlaceholder: string;
+  runCompare: string;
+  continueWithWinner: string;
 }
 
 function ruFilesWord(n: number): string {
@@ -698,6 +744,51 @@ const RU: UiStrings = {
   quickPlaceholder: "Спросите XaLL о чём угодно...",
   quickFooterHint: "Enter — отправить · Esc — закрыть",
   quickOpenAction: "Открыть в XaLL Desktop",
+
+  tabCompare: "Арена",
+  tabModels: "Модели",
+  branchBadge: "Ветка",
+  forkFromHere: "Ответвить",
+  forkFromHereHint: "Создать новую ветку чата с этого сообщения",
+  ragSourcesCount: (n) => `Источники RAG (${n})`,
+  ragEnabledBadge: "RAG (BM25): вкл",
+  ragDisabledBadge: "RAG: выкл",
+  indexLocalFolder: "Папка (RAG)",
+  ragFolderImported: (added, skipped) => `Проиндексировано: ${added} (пропущено: ${skipped})`,
+  ragTestPlaceholder: "Проверить поиск по базе знаний проекта (BM25)...",
+  ragTestButton: "Найти",
+  modelsTitle: "Модели Xall-AI и Железо",
+  modelsSubtitle: "Живая телеметрия GPU/VRAM, аудит приватности сети и загрузка официальных GGUF с проверкой SHA-256.",
+  gpuUnavailable: "Дискретная GPU не обнаружена",
+  networkAuditTitle: "Аудит сети и приватности",
+  zeroCloudBadge: "0 байт в облако",
+  cloudRequestsCount: (n) => `Облако: ${n} запр.`,
+  localRequestsLabel: "Локально",
+  registryRequestsLabel: "Реестры (HF/GH)",
+  cloudRequestsLabel: "Облако",
+  inspectLog: "Лог",
+  hideLog: "Скрыть",
+  clearLog: "Очистить",
+  noNetworkEvents: "Исходящих запросов пока нет.",
+  modelsFolderLabel: "Папка GGUF",
+  changeFolder: "Выбрать папку",
+  modelInstalled: "Установлена",
+  downloadModel: "Скачать GGUF",
+  resumeDownload: "Докачать",
+  cancelDownload: "Отмена",
+  deleteModel: "Удалить",
+  verifyingSha256: "Проверка SHA-256...",
+  downloadError: "Ошибка загрузки",
+  compareTitle: "Локальная Арена — Сравнение моделей",
+  compareSubtitle: "Отправьте один промпт в две модели бок о бок, сравните качество, tok/s и TTFT.",
+  compareModeSequential: "Последовательно (защита 1 GPU)",
+  compareModeParallel: "Параллельный стрим",
+  compareQueued: "В очереди GPU",
+  compareQueuedHint: "Ожидает освобождения локального GPU после Модели A...",
+  compareEmptySlot: "Введите промпт ниже для сравнения.",
+  comparePlaceholder: "Сравнить ответы двух моделей (Enter — запуск, Shift+Enter — перенос)...",
+  runCompare: "Сравнить",
+  continueWithWinner: "Продолжить в чате",
 };
 
 const EN: UiStrings = {
@@ -1078,6 +1169,51 @@ const EN: UiStrings = {
   quickPlaceholder: "Ask XaLL anything...",
   quickFooterHint: "Enter to ask · Esc to dismiss",
   quickOpenAction: "Open in XaLL Desktop",
+
+  tabCompare: "Compare",
+  tabModels: "Models",
+  branchBadge: "Branch",
+  forkFromHere: "Fork",
+  forkFromHereHint: "Branch a new chat thread from this message",
+  ragSourcesCount: (n) => `RAG Sources (${n})`,
+  ragEnabledBadge: "RAG (BM25): On",
+  ragDisabledBadge: "RAG: Off",
+  indexLocalFolder: "Index Folder",
+  ragFolderImported: (added, skipped) => `Indexed ${added} files (${skipped} skipped)`,
+  ragTestPlaceholder: "Test BM25 retrieval against project knowledge...",
+  ragTestButton: "Search",
+  modelsTitle: "Xall-AI Models & Hardware",
+  modelsSubtitle: "Live GPU/VRAM telemetry, zero-telemetry network audit, and 1-click verified Hugging Face GGUF downloads.",
+  gpuUnavailable: "No discrete GPU detected",
+  networkAuditTitle: "Privacy Network Audit",
+  zeroCloudBadge: "0 bytes to cloud",
+  cloudRequestsCount: (n) => `Cloud: ${n} req`,
+  localRequestsLabel: "Local",
+  registryRequestsLabel: "Registries (HF/GH)",
+  cloudRequestsLabel: "Cloud",
+  inspectLog: "Inspect log",
+  hideLog: "Hide",
+  clearLog: "Clear",
+  noNetworkEvents: "No outbound requests recorded yet.",
+  modelsFolderLabel: "Models folder",
+  changeFolder: "Change folder",
+  modelInstalled: "Installed",
+  downloadModel: "Download GGUF",
+  resumeDownload: "Resume",
+  cancelDownload: "Cancel",
+  deleteModel: "Delete",
+  verifyingSha256: "Verifying SHA-256...",
+  downloadError: "Download failed",
+  compareTitle: "Local Arena — Side-by-Side Compare",
+  compareSubtitle: "Run the same prompt across two models side-by-side and compare output quality, tok/s, and TTFT.",
+  compareModeSequential: "Sequential (single-GPU safe)",
+  compareModeParallel: "Parallel stream",
+  compareQueued: "GPU queued",
+  compareQueuedHint: "Waiting for local GPU slot after Model A completes...",
+  compareEmptySlot: "Enter a prompt below to compare both models.",
+  comparePlaceholder: "Compare two models side-by-side (Enter to run, Shift+Enter for newline)...",
+  runCompare: "Compare",
+  continueWithWinner: "Continue in Chat",
 };
 
 export function getStrings(lang: AppLanguage | undefined): UiStrings {

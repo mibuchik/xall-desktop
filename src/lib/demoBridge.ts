@@ -1065,6 +1065,105 @@ export function createBrowserDemoBridge(): XaLLDesktopBridge {
       demoInstalledSkills = demoInstalledSkills.filter((s) => s.id !== skillId);
       return { ok: true };
     },
+    async forkThread(threadId, upToMessageId) {
+      const src = threads.find((t) => t.id === threadId);
+      if (!src) return null;
+      const idx = src.messages.findIndex((m) => m.id === upToMessageId);
+      if (idx < 0) return null;
+      const forked = {
+        ...src,
+        id: `thr_fork_${Date.now()}`,
+        title: `${src.title} (branch)`,
+        forkedFromThreadId: src.id,
+        forkedFromMessageId: upToMessageId,
+        messages: src.messages.slice(0, idx + 1).map((m) => ({ ...m })),
+        updatedAt: Date.now(),
+      };
+      threads = [forked, ...threads];
+      return forked;
+    },
+    async promoteCompareWinner(params) {
+      const created = {
+        id: `thr_cmp_${Date.now()}`,
+        title: params.prompt.slice(0, 56),
+        projectId: params.projectId ?? null,
+        model: params.model,
+        effort: params.effort,
+        megaThink: false,
+        messages: [
+          { id: `m_u_${Date.now()}`, role: "user" as const, content: params.prompt, createdAt: Date.now() },
+          {
+            id: `m_a_${Date.now() + 1}`,
+            role: "assistant" as const,
+            content: params.answer,
+            thinking: params.thinking,
+            model: params.model,
+            effort: params.effort,
+            metrics: params.metrics,
+            createdAt: Date.now() + 1,
+          },
+        ],
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      threads = [created, ...threads];
+      return created;
+    },
+    async compareModels() {
+      return { compareId: `cmp_demo_${Date.now()}`, mode: "sequential" as const };
+    },
+    async stopCompare() {},
+    onCompareEvent() {
+      return () => {};
+    },
+    async getHardwareSnapshot() {
+      return {
+        gpus: [{ id: 0, vendor: "nvidia" as const, name: "Demo RTX 4060 Laptop", totalMb: 8188, usedMb: 5120, freeMb: 3068, utilPct: 24, tempC: 48 }],
+        ramTotalGb: 32,
+        ramUsedGb: 12.4,
+        ramFreeGb: 19.6,
+        cpuCores: 16,
+        platform: "linux",
+        arch: "x64",
+        recommendations: {
+          "xallmi-hom": { badge: "ideal" as const, noteRu: "100% GPU · 256K @ 54–60 t/s", noteEn: "100% GPU · 256K @ 54–60 t/s" },
+          "xallmi-lem": { badge: "hybrid" as const, noteRu: "512K гибрид (--fit on · 16 t/s)", noteEn: "512K hybrid (--fit on · 16 t/s)" },
+          "xallbi-com": { badge: "cpu-moe" as const, noteRu: "512K–1M через --cpu-moe (~20 t/s)", noteEn: "512K–1M via --cpu-moe (~20 t/s)" },
+          "xallbi-ion": { badge: "cpu-moe" as const, noteRu: "1M нативно через --cpu-moe (15–20 t/s)", noteEn: "1M native via --cpu-moe (15–20 t/s)" },
+        },
+        sampledAt: Date.now(),
+      };
+    },
+    async getNetworkAudit() {
+      return { localRequests: 4, cloudRequests: 0, cloudBytesOut: 0, registryRequests: 0, recent: [] };
+    },
+    async clearNetworkAudit() {
+      return { localRequests: 0, cloudRequests: 0, cloudBytesOut: 0, registryRequests: 0, recent: [] };
+    },
+    async listOfficialModels() {
+      return { modelsDir: "~/.local/share/xall/models", models: [] };
+    },
+    async pickModelsDir() {
+      return null;
+    },
+    async startModelDownload(modelId) {
+      return { modelId, status: "cancelled" as const, downloadedBytes: 0, totalBytes: 0, speedBps: 0 };
+    },
+    async cancelModelDownload() {
+      return false;
+    },
+    async deleteOfficialModel() {
+      return false;
+    },
+    onModelDownloadEvent() {
+      return () => {};
+    },
+    async pickProjectFolder(projectId) {
+      return { project: projects.find((p) => p.id === projectId) || null, addedCount: 0, skippedCount: 0 };
+    },
+    async searchProjectRag() {
+      return [];
+    },
     async windowControl() {},
   };
 }

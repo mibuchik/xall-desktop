@@ -3,8 +3,10 @@ import type {
   AppSettings,
   Attachment,
   CodeRunEvent,
+  CompareStreamEvent,
   EffortLevel,
   McpServerConfig,
+  ModelDownloadProgress,
   ShellTaskEvent,
   StreamEvent,
   XaLLDesktopBridge,
@@ -21,9 +23,33 @@ const bridge: Omit<XaLLDesktopBridge, "promoteQuickPrompt" | "closeQuickWindow">
 
   createThread: (opts) => ipcRenderer.invoke("thread:create", opts),
   updateThread: (threadId, patch) => ipcRenderer.invoke("thread:update", threadId, patch),
+  forkThread: (threadId, upToMessageId) => ipcRenderer.invoke("thread:fork", threadId, upToMessageId),
+  promoteCompareWinner: (params) => ipcRenderer.invoke("thread:promote-compare", params),
   deleteThread: (threadId) => ipcRenderer.invoke("thread:delete", threadId),
   deleteThreadArtifact: (threadId, messageId, artifactId) =>
     ipcRenderer.invoke("thread:delete-artifact", threadId, messageId, artifactId),
+
+  compareModels: (params) => ipcRenderer.invoke("compare:start", params),
+  stopCompare: (compareId) => ipcRenderer.invoke("compare:stop", compareId),
+  onCompareEvent: (cb: (ev: CompareStreamEvent) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: CompareStreamEvent) => cb(payload);
+    ipcRenderer.on("compare:event", listener);
+    return () => ipcRenderer.removeListener("compare:event", listener);
+  },
+
+  getHardwareSnapshot: () => ipcRenderer.invoke("hardware:snapshot"),
+  getNetworkAudit: () => ipcRenderer.invoke("audit:get"),
+  clearNetworkAudit: () => ipcRenderer.invoke("audit:clear"),
+  listOfficialModels: () => ipcRenderer.invoke("models:list"),
+  pickModelsDir: () => ipcRenderer.invoke("models:pick-dir"),
+  startModelDownload: (modelId) => ipcRenderer.invoke("models:download", modelId),
+  cancelModelDownload: (modelId) => ipcRenderer.invoke("models:cancel", modelId),
+  deleteOfficialModel: (modelId) => ipcRenderer.invoke("models:delete", modelId),
+  onModelDownloadEvent: (cb: (ev: ModelDownloadProgress) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: ModelDownloadProgress) => cb(payload);
+    ipcRenderer.on("models:progress", listener);
+    return () => ipcRenderer.removeListener("models:progress", listener);
+  },
 
   createCodeSession: (opts) => ipcRenderer.invoke("code-session:create", opts),
   updateCodeSession: (sessionId, patch) => ipcRenderer.invoke("code-session:update", sessionId, patch),
@@ -33,6 +59,8 @@ const bridge: Omit<XaLLDesktopBridge, "promoteQuickPrompt" | "closeQuickWindow">
   updateProject: (projectId, patch) => ipcRenderer.invoke("project:update", projectId, patch),
   deleteProject: (projectId) => ipcRenderer.invoke("project:delete", projectId),
   pickProjectFiles: (projectId) => ipcRenderer.invoke("project:pick-files", projectId),
+  pickProjectFolder: (projectId) => ipcRenderer.invoke("project:pick-folder", projectId),
+  searchProjectRag: (projectId, query, topK) => ipcRenderer.invoke("project:search-rag", projectId, query, topK),
   removeProjectFile: (projectId, fileId) => ipcRenderer.invoke("project:remove-file", projectId, fileId),
 
   sendMessage: (params: {

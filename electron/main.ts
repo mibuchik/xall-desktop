@@ -14,12 +14,14 @@ import type {
   AppSettings,
   Attachment,
   ChatMessage,
+  CompareStreamEvent,
   EffortLevel,
   ExternalApiProvider,
   ExternalApiProviderInput,
   ExternalApiTestInput,
   InitialStatePayload,
   McpServerConfig,
+  MessageMetrics,
   QuickPrompt,
   SkillInstallScope,
   StoreSkillItem,
@@ -38,8 +40,12 @@ import {
   readSafeFile,
   readSkillContent,
 } from "./codeRunner";
+import { detectHardwareSnapshot } from "./hardwareTelemetry";
 import { McpHost } from "./mcpHost";
+import { defaultModelsDir, ModelDownloadManager } from "./modelManager";
+import { NetworkAuditLog } from "./networkAudit";
 import { ProviderSecretsStore, syncExternalProvidersToXallConfig } from "./providerSecrets";
+import { importProjectFolder, readProjectDocumentFile, searchProjectKnowledge } from "./ragIndex";
 import { SkillStoreClient } from "./skillStore";
 import { DesktopStore } from "./store";
 import { canonicalWorkspace } from "./workspacePolicy";
@@ -61,12 +67,15 @@ const startedQuick = process.argv.includes("--quick");
 
 const store = new DesktopStore();
 const providerSecrets = new ProviderSecretsStore();
-const apiClient = new XaLLApiClient(providerSecrets);
+const networkAudit = new NetworkAuditLog();
+const apiClient = new XaLLApiClient(providerSecrets, networkAudit);
+const modelManager = new ModelDownloadManager({ audit: networkAudit });
 const mcpHost = new McpHost();
 const codeRunner = new CodeAgentRunner();
 const shellRunner = new ShellTaskRunner();
 const snapshotTracker = new WorkspaceSnapshotTracker();
 const skillStore = new SkillStoreClient();
+const activeCompareStreams = new Map<string, { streamIdA: string; streamIdB: string; aborted: boolean }>();
 
 let mainWindow: BrowserWindow | null = null;
 let quickWindow: BrowserWindow | null = null;
@@ -452,12 +461,191 @@ function registerIpcHandlers(): void {
       store.createThread(opts),
   );
   handleMain("thread:update", (_ev, threadId: string, patch: Parameters<DesktopStore["updateThread"]>[1]) => store.updateThread(threadId, patch));
+  handleMain("thread:fork", (_ev, threadId: string, upToMessageId: string) =>
+    store.forkThread(threadId, upToMessageId),
+  );
+  handleMain(
+    "thread:promote-compare",
+    (
+      _ev,
+      params: {
+        prompt: string;
+        answer: string;
+        thinking?: string;
+        model: string;
+        effort: EffortLevel;
+        metrics?: MessageMetrics;
+        projectId?: string | null;
+      },
+    ) => store.promoteCompareWinner(params),
+  );
   handleMain("thread:delete", (_ev, threadId: string) => store.deleteThread(threadId));
   handleMain(
     "thread:delete-artifact",
     (_ev, threadId: string, messageId: string, artifactId: string) =>
       store.deleteThreadArtifact(threadId, messageId, artifactId),
   );
+
+  handleMain(
+    "compare:start",
+    async (
+      event,
+      params: {
+        prompt: string;
+        modelA: string;
+        modelB: string;
+        effort: EffortLevel;
+        megaThink: boolean;
+        projectId?: string | null;
+      },
+    ) => {
+      if (!params.prompt || !params.prompt.trim()) throw new Error("Prompt is required for comparison");
+      if (!EFFORTS.includes(params.effort)) throw new Error("Invalid effort level");
+      const provA = savedProviderForModel(params.modelA);
+      const provB = savedProviderForModel(params.modelB);
+      if (provA) {
+        try { await approveLegacyProvider(provA); } catch { /* unbound key stays unavailable */ }
+      }
+      if (provB && provB !== provA) {
+        try { await approveLegacyProvider(provB); } catch { /* unbound key stays unavailable */ }
+      }
+      assertMainSender(event);
+
+      const compareId = `cmp_${crypto.randomBytes(6).toString("hex")}`;
+      const streamIdA = `${compareId}_a`;
+      const streamIdB = `${compareId}_b`;
+      const bothLocal = !provA && !provB;
+      const mode: "parallel" | "sequential" = bothLocal ? "sequential" : "parallel";
+      const state = { streamIdA, streamIdB, aborted: false };
+      activeCompareStreams.set(compareId, state);
+
+      const settings = store.getGatewaySettings();
+      const project = params.projectId ? store.getProject(params.projectId) : undefined;
+      const sender = event.sender;
+      const history: ChatMessage[] = [
+        {
+          id: `cmp_u_${crypto.randomBytes(4).toString("hex")}`,
+          role: "user",
+          content: params.prompt,
+          createdAt: Date.now(),
+        },
+      ];
+
+      const sendCompare = (ev: CompareStreamEvent) => {
+        if (!sender.isDestroyed()) sender.send("compare:event", ev);
+      };
+
+      const runSlot = async (slot: "a" | "b", streamId: string, model: string) => {
+        if (state.aborted) return;
+        try {
+          await apiClient.streamConversation({
+            streamId,
+            threadId: compareId,
+            settings,
+            model,
+            effort: params.effort,
+            megaThink: params.megaThink,
+            history,
+            project,
+            onEvent: (ev) => {
+              if (ev.type === "routed" || ev.type === "thinking_delta" || ev.type === "text_delta" || ev.type === "done" || ev.type === "error") {
+                sendCompare({
+                  compareId,
+                  slot,
+                  type: ev.type,
+                  delta: ev.delta,
+                  routedModel: ev.routedModel,
+                  error: ev.error,
+                  metrics: ev.metrics,
+                });
+              }
+            },
+          });
+        } catch {
+          // Error already emitted via onEvent
+        }
+      };
+
+      if (mode === "sequential") {
+        sendCompare({ compareId, slot: "b", type: "queued" });
+        void (async () => {
+          try {
+            await runSlot("a", streamIdA, params.modelA);
+            if (!state.aborted) {
+              await runSlot("b", streamIdB, params.modelB);
+            }
+          } finally {
+            activeCompareStreams.delete(compareId);
+          }
+        })();
+      } else {
+        void Promise.allSettled([
+          runSlot("a", streamIdA, params.modelA),
+          runSlot("b", streamIdB, params.modelB),
+        ]).finally(() => {
+          activeCompareStreams.delete(compareId);
+        });
+      }
+
+      return { compareId, mode };
+    },
+  );
+
+  handleMain("compare:stop", (_ev, compareId: string) => {
+    const state = activeCompareStreams.get(compareId);
+    if (!state) return;
+    state.aborted = true;
+    apiClient.stopStream(state.streamIdA);
+    apiClient.stopStream(state.streamIdB);
+    activeCompareStreams.delete(compareId);
+  });
+
+  handleMain("hardware:snapshot", () => detectHardwareSnapshot());
+  handleMain("audit:get", () => networkAudit.snapshot());
+  handleMain("audit:clear", () => {
+    networkAudit.clear();
+    return networkAudit.snapshot();
+  });
+
+  handleMain("models:list", () => {
+    const modelsDir = store.getSettings().modelsDir || defaultModelsDir();
+    return { modelsDir, models: modelManager.listStatuses(modelsDir) };
+  });
+
+  handleMain("models:pick-dir", async (event) => {
+    const owner = mainWindow ?? undefined;
+    const opts: Electron.OpenDialogOptions = {
+      title: "Select Local GGUF Models Folder",
+      properties: ["openDirectory", "createDirectory"],
+    };
+    const res = owner ? await dialog.showOpenDialog(owner, opts) : await dialog.showOpenDialog(opts);
+    if (res.canceled || res.filePaths.length === 0) return null;
+    assertMainSender(event);
+    const chosen = canonicalWorkspace(res.filePaths[0]);
+    store.updateSettings({ modelsDir: chosen });
+    return chosen;
+  });
+
+  handleMain("models:download", async (event, modelId: string) => {
+    const modelsDir = store.getSettings().modelsDir || defaultModelsDir();
+    const sender = event.sender;
+    return await modelManager.startDownload(modelId, modelsDir, (progress) => {
+      if (!sender.isDestroyed()) {
+        sender.send("models:progress", progress);
+      }
+    });
+  });
+
+  handleMain("models:cancel", (_ev, modelId: string) => modelManager.cancelDownload(modelId));
+
+  handleMain("models:delete", async (event, modelId: string) => {
+    const modelsDir = store.getSettings().modelsDir || defaultModelsDir();
+    const item = modelManager.getCatalog().find((m) => m.id === modelId);
+    if (!item) return false;
+    await requireApproval("Delete downloaded local GGUF model?", `${item.name} (${item.filename})\nFolder: ${modelsDir}`);
+    assertMainSender(event);
+    return modelManager.deleteModel(modelId, modelsDir);
+  });
 
   handleMain("code-session:create", (_ev, opts?: Parameters<DesktopStore["createCodeSession"]>[0]) =>
     store.createCodeSession(opts ? { ...opts, workspaceDir: opts.workspaceDir ? store.requireActiveWorkspace(opts.workspaceDir) : undefined } : undefined));
@@ -477,12 +665,13 @@ function registerIpcHandlers(): void {
   handleMain("project:pick-files", async (event, projectId: string) => {
     const owner = mainWindow ?? undefined;
     const openOpts: Electron.OpenDialogOptions = {
-      title: "Attach Project Knowledge Files",
+      title: "Attach Project Knowledge Files (Markdown, Code, PDF)",
       properties: ["openFile", "multiSelections"],
       filters: [
         {
-          name: "Text & Code",
+          name: "Documents, PDF & Code",
           extensions: [
+            "pdf",
             "md",
             "txt",
             "json",
@@ -512,16 +701,59 @@ function registerIpcHandlers(): void {
     const res = owner ? await dialog.showOpenDialog(owner, openOpts) : await dialog.showOpenDialog(openOpts);
     if (res.canceled || res.filePaths.length === 0) return store.getProject(projectId) || null;
     assertMainSender(event);
-    const files = res.filePaths.map((fp) => {
-      const { content } = readSafeFile(canonicalWorkspace(path.dirname(fp)), path.basename(fp), 128_000);
-      return {
-        name: path.basename(fp),
-        path: fp,
-        content,
-        size: Buffer.byteLength(content, "utf-8"),
-      };
-    });
-    return store.addProjectFiles(projectId, files);
+    const files: Array<{ name: string; path: string; content: string; size: number }> = [];
+    for (const fp of res.filePaths) {
+      try {
+        const doc = await readProjectDocumentFile(fp);
+        if (doc) {
+          files.push({
+            name: doc.name,
+            path: fp,
+            content: doc.content,
+            size: doc.size,
+          });
+        }
+      } catch {
+        // Fallback for non-PDF plain text files via readSafeFile
+        try {
+          const { content } = readSafeFile(canonicalWorkspace(path.dirname(fp)), path.basename(fp), 128_000);
+          files.push({
+            name: path.basename(fp),
+            path: fp,
+            content,
+            size: Buffer.byteLength(content, "utf-8"),
+          });
+        } catch {
+          // ignore unreadable file
+        }
+      }
+    }
+    return files.length > 0 ? store.addProjectFiles(projectId, files) : store.getProject(projectId) || null;
+  });
+
+  handleMain("project:pick-folder", async (event, projectId: string) => {
+    const owner = mainWindow ?? undefined;
+    const openOpts: Electron.OpenDialogOptions = {
+      title: "Index Local Folder into Project Knowledge Base (RAG)",
+      properties: ["openDirectory"],
+    };
+    const res = owner ? await dialog.showOpenDialog(owner, openOpts) : await dialog.showOpenDialog(openOpts);
+    if (res.canceled || res.filePaths.length === 0) {
+      return { project: store.getProject(projectId) || null, addedCount: 0, skippedCount: 0 };
+    }
+    assertMainSender(event);
+    const imported = await importProjectFolder(res.filePaths[0]);
+    store.updateProject(projectId, { folderPath: imported.canonicalDir, ragEnabled: true });
+    const updated = imported.files.length > 0
+      ? store.addProjectFiles(projectId, imported.files)
+      : store.getProject(projectId) || null;
+    return { project: updated, addedCount: imported.files.length, skippedCount: imported.skippedCount };
+  });
+
+  handleMain("project:search-rag", (_ev, projectId: string, query: string, topK = 5) => {
+    const proj = store.getProject(projectId);
+    if (!proj) return [];
+    return searchProjectKnowledge(proj.files, query, Math.min(12, Math.max(1, Number(topK) || 5)));
   });
 
   handleMain("project:remove-file", (_ev, projectId: string, fileId: string) =>
@@ -615,6 +847,8 @@ function registerIpcHandlers(): void {
             thinking: finalRes.thinking || undefined,
             thinkingMs,
             toolCalls: finalRes.toolCalls.length > 0 ? finalRes.toolCalls : undefined,
+            ragCitations: finalRes.ragCitations && finalRes.ragCitations.length > 0 ? finalRes.ragCitations : undefined,
+            metrics: finalRes.metrics,
             model: finalRes.routedModel || model,
           });
         })
@@ -999,6 +1233,13 @@ if (!gotLock && !isSmokeTest) {
 
   app.on("before-quit", () => {
     isQuitting = true;
+    for (const cmp of activeCompareStreams.values()) {
+      cmp.aborted = true;
+      apiClient.stopStream(cmp.streamIdA);
+      apiClient.stopStream(cmp.streamIdB);
+    }
+    activeCompareStreams.clear();
+    modelManager.shutdown();
     mcpHost.shutdown();
     codeRunner.shutdown();
     shellRunner.shutdown();

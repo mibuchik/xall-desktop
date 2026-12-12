@@ -1,17 +1,30 @@
 import {
+  Columns2,
+  Cpu,
   FolderKanban,
+  HardDrive,
   MessageSquare,
   Plus,
   RefreshCw,
   Search,
   Settings,
+  ShieldCheck,
   Store,
   Terminal,
   Trash2,
 } from "lucide-react";
 import { formatShortModelBadge } from "../lib/externalProviders";
 import type { UiStrings } from "../lib/i18n";
-import type { ApiHealth, ChatThread, CodeSession, ExternalApiProvider, NavTab, Project } from "../lib/types";
+import type {
+  ApiHealth,
+  ChatThread,
+  CodeSession,
+  ExternalApiProvider,
+  HardwareSnapshot,
+  NavTab,
+  NetworkAuditSnapshot,
+  Project,
+} from "../lib/types";
 
 interface SidebarProps {
   t: UiStrings;
@@ -34,6 +47,8 @@ interface SidebarProps {
   onSelectCodeSession: (id: string) => void;
   onDeleteCodeSession: (id: string) => void;
   health: ApiHealth | null;
+  hardware: HardwareSnapshot | null;
+  audit: NetworkAuditSnapshot | null;
   onRefreshHealth: () => void;
   onOpenSettings: () => void;
   mcpCount: number;
@@ -67,6 +82,8 @@ export function Sidebar({
   onSelectCodeSession,
   onDeleteCodeSession,
   health,
+  hardware,
+  audit,
   onRefreshHealth,
   onOpenSettings,
   mcpCount,
@@ -129,7 +146,7 @@ export function Sidebar({
         <kbd className="kbd-hint">Ctrl+N</kbd>
       </button>
 
-      <div className="nav-tabs" role="tablist" aria-label={t.workspaceNav}>
+      <div className="nav-tabs nav-tabs-six" role="tablist" aria-label={t.workspaceNav}>
         <button
           type="button"
           role="tab"
@@ -143,12 +160,32 @@ export function Sidebar({
         <button
           type="button"
           role="tab"
+          aria-selected={activeTab === "compare"}
+          className={`nav-tab ${activeTab === "compare" ? "active" : ""}`}
+          onClick={() => onSelectTab("compare")}
+        >
+          <Columns2 size={14} />
+          {t.tabCompare}
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeTab === "projects"}
           className={`nav-tab ${activeTab === "projects" ? "active" : ""}`}
           onClick={() => onSelectTab("projects")}
         >
           <FolderKanban size={14} />
           {t.tabProjects}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "models"}
+          className={`nav-tab ${activeTab === "models" ? "active" : ""}`}
+          onClick={() => onSelectTab("models")}
+        >
+          <HardDrive size={14} />
+          {t.tabModels}
         </button>
         <button
           type="button"
@@ -304,6 +341,36 @@ export function Sidebar({
       </div>
 
       <div className="sidebar-footer">
+        <button
+          type="button"
+          className="sidebar-telemetry-pill"
+          onClick={() => onSelectTab("models")}
+          title={t.modelsSubtitle}
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+            <Cpu size={13} color="var(--accent)" />
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {hardware?.gpus?.[0]
+                ? `VRAM ${(hardware.gpus[0].usedMb / 1024).toFixed(1)}/${(hardware.gpus[0].totalMb / 1024).toFixed(0)}G`
+                : hardware
+                  ? `RAM ${hardware.ramUsedGb}/${hardware.ramTotalGb}G`
+                  : "GPU/RAM"}
+            </span>
+          </span>
+          <span
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              color: !audit || audit.cloudRequests === 0 ? "var(--ok)" : "var(--warn)",
+              flexShrink: 0,
+            }}
+          >
+            <ShieldCheck size={12} />
+            {!audit || audit.cloudRequests === 0 ? "0 cloud" : `${audit.cloudRequests} cloud`}
+          </span>
+        </button>
+
         <div className="health-pill" title={health?.error || "XaLL API"}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
             <span className={`health-dot ${dotClass}`} />

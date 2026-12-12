@@ -3,7 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArtifactPane } from "./components/ArtifactPane";
 import { ChatView } from "./components/ChatView";
 import { CodeWorkspace } from "./components/CodeWorkspace";
+import { CompareView } from "./components/CompareView";
 import { Composer, EFFORT_KEYS } from "./components/Composer";
+import { ModelsView } from "./components/ModelsView";
 import { ProjectsView } from "./components/ProjectsView";
 import { QuickEntry } from "./components/QuickEntry";
 import { SettingsDialog } from "./components/SettingsDialog";
@@ -28,9 +30,12 @@ import type {
   ChatThread,
   CodeSession,
   EffortLevel,
+  HardwareSnapshot,
   McpServerConfig,
   McpServerStatus,
+  ModelItemStatus,
   NavTab,
+  NetworkAuditSnapshot,
   Project,
   SkillEntry,
   XaLLDesktopBridge,
@@ -61,6 +66,10 @@ export function App() {
   });
 
   const [health, setHealth] = useState<ApiHealth | null>(null);
+  const [hardware, setHardware] = useState<HardwareSnapshot | null>(null);
+  const [audit, setAudit] = useState<NetworkAuditSnapshot | null>(null);
+  const [modelsDir, setModelsDir] = useState("");
+  const [officialModels, setOfficialModels] = useState<ModelItemStatus[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<"appearance" | "api" | "mcp" | "quick">("appearance");
@@ -82,6 +91,18 @@ export function App() {
   const refreshHealth = useCallback(async () => {
     const h = await bridge.getApiHealth();
     setHealth(h);
+  }, [bridge]);
+
+  const refreshHardwareAndAudit = useCallback(async () => {
+    const [hw, au] = await Promise.all([bridge.getHardwareSnapshot(), bridge.getNetworkAudit()]);
+    setHardware(hw);
+    setAudit(au);
+  }, [bridge]);
+
+  const refreshOfficialModels = useCallback(async () => {
+    const res = await bridge.listOfficialModels();
+    setModelsDir(res.modelsDir);
+    setOfficialModels(res.models);
   }, [bridge]);
 
   const refreshMcp = useCallback(async () => {
@@ -137,7 +158,7 @@ export function App() {
         }));
       }
       const qTab = urlParams.get("tab");
-      if (qTab === "projects" || qTab === "code" || qTab === "chat" || qTab === "store") {
+      if (qTab === "projects" || qTab === "code" || qTab === "chat" || qTab === "store" || qTab === "models" || qTab === "compare") {
         setActiveTab(qTab);
       }
       const qDialog = urlParams.get("dialog");
@@ -156,6 +177,8 @@ export function App() {
 
       if (!init.isQuickMode) {
         void refreshHealth();
+        void refreshHardwareAndAudit();
+        void refreshOfficialModels();
         void refreshMcp();
         void bridge.listSkills(init.settings.workspaceDir || undefined).then((list) => {
           if (mounted) setSkills(list);
@@ -166,7 +189,7 @@ export function App() {
     return () => {
       mounted = false;
     };
-  }, [bridge, refreshHealth, refreshMcp]);
+  }, [bridge, refreshHealth, refreshHardwareAndAudit, refreshOfficialModels, refreshMcp]);
 
   // Sync selected theme & language to <html> and <meta name="color-scheme">
   useEffect(() => {
@@ -181,12 +204,40 @@ export function App() {
 
   const t = useMemo(() => getStrings(settings.language), [settings.language]);
 
-  // Periodic health poll every 20s while running
+  // Periodic health & hardware telemetry poll while running
   useEffect(() => {
     if (isQuickMode) return;
-    const id = setInterval(() => void refreshHealth(), 20_000);
+    const id = setInterval(() => {
+      void refreshHealth();
+      void refreshHardwareAndAudit();
+    }, 15_000);
     return () => clearInterval(id);
-  }, [isQuickMode, refreshHealth]);
+  }, [isQuickMode, refreshHealth, refreshHardwareAndAudit]);
+
+  // Listen to Hugging Face model download progress events
+  useEffect(() => {
+    if (isQuickMode) return;
+    return bridge.onModelDownloadEvent((ev) => {
+      setOfficialModels((prev) =>
+        prev.map((m) => {
+          if (m.id !== ev.modelId) return m;
+          const installed = ev.status === "done" ? true : m.installed;
+          return {
+            ...m,
+            installed,
+            localPath: ev.localPath || m.localPath,
+            localSizeBytes: ev.status === "done" ? ev.downloadedBytes : m.localSizeBytes,
+            partialBytes: ev.status === "done" ? 0 : ev.downloadedBytes,
+            activeProgress: ev.status === "done" ? undefined : ev,
+          };
+        }),
+      );
+      if (ev.status === "done" || ev.status === "error" || ev.status === "cancelled") {
+        void refreshOfficialModels();
+        void refreshHardwareAndAudit();
+      }
+    });
+  }, [bridge, isQuickMode, refreshOfficialModels, refreshHardwareAndAudit]);
 
   // Listen to SSE stream events from Electron main process
   useEffect(() => {
@@ -249,6 +300,19 @@ export function App() {
             };
           }),
         );
+      } else if (ev.type === "rag_citations" && ev.ragCitations) {
+        const cites = ev.ragCitations;
+        setThreads((prev) =>
+          prev.map((t) => {
+            if (t.id !== meta.threadId) return t;
+            return {
+              ...t,
+              messages: t.messages.map((m) =>
+                m.id === meta.assistantMsgId ? { ...m, ragCitations: cites } : m,
+              ),
+            };
+          }),
+        );
       } else if (ev.type === "error") {
         setThreads((prev) =>
           prev.map((t) => {
@@ -265,12 +329,28 @@ export function App() {
         );
         streamMetaRef.current = null;
         setActiveStreamId(null);
+        void refreshHardwareAndAudit();
       } else if (ev.type === "done") {
+        if (ev.metrics) {
+          const finalMetrics = ev.metrics;
+          setThreads((prev) =>
+            prev.map((t) => {
+              if (t.id !== meta.threadId) return t;
+              return {
+                ...t,
+                messages: t.messages.map((m) =>
+                  m.id === meta.assistantMsgId ? { ...m, metrics: finalMetrics } : m,
+                ),
+              };
+            }),
+          );
+        }
         streamMetaRef.current = null;
         setActiveStreamId(null);
+        void refreshHardwareAndAudit();
       }
     });
-  }, [bridge]);
+  }, [bridge, refreshHardwareAndAudit]);
 
   const sendToThread = useCallback(
     async (
@@ -812,7 +892,12 @@ export function App() {
           onSelectCodeSession={handleSelectCodeSession}
           onDeleteCodeSession={(id) => void handleDeleteCodeSession(id)}
           health={health}
-          onRefreshHealth={() => void refreshHealth()}
+          hardware={hardware}
+          audit={audit}
+          onRefreshHealth={() => {
+            void refreshHealth();
+            void refreshHardwareAndAudit();
+          }}
           onOpenSettings={() => {
             setSettingsInitialTab("appearance");
             setSettingsOpen(true);
@@ -833,6 +918,17 @@ export function App() {
                   activeArtifactId={activeArtifact?.id ?? null}
                   canCreateNewChat={!isOnEmptyNewChat}
                   onNewChat={() => void handleNewChat(activeThread.projectId)}
+                  onForkFromMessage={(messageId) => {
+                    void (async () => {
+                      const forked = await bridge.forkThread(activeThread.id, messageId);
+                      if (forked) {
+                        setThreads((prev) => [forked, ...prev]);
+                        setActiveThreadId(forked.id);
+                        setSelectedArtifactId(null);
+                        setArtifactDismissed(false);
+                      }
+                    })();
+                  }}
                   onSelectArtifact={(art) => {
                     setSelectedArtifactId(art.id);
                     setArtifactDismissed(false);
@@ -891,6 +987,59 @@ export function App() {
             </>
           ) : null}
 
+          {activeTab === "compare" ? (
+            <CompareView
+              t={t}
+              projects={projects}
+              externalProviders={settings.externalProviders || []}
+              defaultEffort={settings.defaultEffort}
+              onStartCompare={(params) => bridge.compareModels(params)}
+              onStopCompare={(id) => bridge.stopCompare(id)}
+              onSubscribeCompare={(cb) => bridge.onCompareEvent(cb)}
+              onPromoteWinner={async (params) => {
+                const created = await bridge.promoteCompareWinner(params);
+                setThreads((prev) => [created, ...prev]);
+                setActiveThreadId(created.id);
+                setSelectedArtifactId(null);
+                setArtifactDismissed(false);
+                setActiveTab("chat");
+              }}
+            />
+          ) : null}
+
+          {activeTab === "models" ? (
+            <ModelsView
+              t={t}
+              lang={settings.language || "ru"}
+              hardware={hardware}
+              audit={audit}
+              modelsDir={modelsDir}
+              models={officialModels}
+              onRefreshHardware={() => void refreshHardwareAndAudit()}
+              onRefreshModels={() => void refreshOfficialModels()}
+              onPickModelsDir={() => {
+                void bridge.pickModelsDir().then((dir) => {
+                  if (dir) {
+                    setModelsDir(dir);
+                    void refreshOfficialModels();
+                  }
+                });
+              }}
+              onDownloadModel={(modelId) => {
+                void bridge.startModelDownload(modelId);
+              }}
+              onCancelDownload={(modelId) => {
+                void bridge.cancelModelDownload(modelId);
+              }}
+              onDeleteModel={(modelId) => {
+                void bridge.deleteOfficialModel(modelId).then(() => void refreshOfficialModels());
+              }}
+              onClearAudit={() => {
+                void bridge.clearNetworkAudit().then(setAudit);
+              }}
+            />
+          ) : null}
+
           {activeTab === "projects" ? (
             <ProjectsView
               t={t}
@@ -917,6 +1066,14 @@ export function App() {
                   setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
                 }
               }}
+              onPickFolder={async (id) => {
+                const res = await bridge.pickProjectFolder(id);
+                if (res.project) {
+                  setProjects((prev) => prev.map((p) => (p.id === id ? res.project! : p)));
+                }
+                return { addedCount: res.addedCount, skippedCount: res.skippedCount };
+              }}
+              onSearchRag={(id, query) => bridge.searchProjectRag(id, query, 5)}
               onRemoveFile={async (id, fileId) => {
                 const updated = await bridge.removeProjectFile(id, fileId);
                 if (updated) {

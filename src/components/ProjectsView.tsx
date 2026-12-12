@@ -1,7 +1,18 @@
-import { FileText, FolderKanban, MessageSquarePlus, Plus, Trash2, Upload, X } from "lucide-react";
+import {
+  BookOpen,
+  FileText,
+  FolderKanban,
+  FolderPlus,
+  MessageSquarePlus,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import type { UiStrings } from "../lib/i18n";
-import type { Project } from "../lib/types";
+import type { Project, RagCitation } from "../lib/types";
 
 interface ProjectsViewProps {
   t: UiStrings;
@@ -9,10 +20,12 @@ interface ProjectsViewProps {
   onCreateProject: (input: { name: string; description: string; systemPrompt: string }) => Promise<Project>;
   onUpdateProject: (
     projectId: string,
-    patch: Partial<Pick<Project, "name" | "description" | "systemPrompt">>,
+    patch: Partial<Pick<Project, "name" | "description" | "systemPrompt" | "ragEnabled">>,
   ) => Promise<void>;
   onDeleteProject: (projectId: string) => Promise<void>;
   onPickFiles: (projectId: string) => Promise<void>;
+  onPickFolder: (projectId: string) => Promise<{ addedCount: number; skippedCount: number }>;
+  onSearchRag: (projectId: string, query: string) => Promise<RagCitation[]>;
   onRemoveFile: (projectId: string, fileId: string) => Promise<void>;
   onStartChatInProject: (projectId: string) => void;
 }
@@ -24,6 +37,8 @@ export function ProjectsView({
   onUpdateProject,
   onDeleteProject,
   onPickFiles,
+  onPickFolder,
+  onSearchRag,
   onRemoveFile,
   onStartChatInProject,
 }: ProjectsViewProps) {
@@ -34,6 +49,9 @@ export function ProjectsView({
   const [description, setDescription] = useState(selected?.description || "");
   const [systemPrompt, setSystemPrompt] = useState(selected?.systemPrompt || "");
   const [savedFlag, setSavedFlag] = useState(false);
+  const [folderStatus, setFolderStatus] = useState<string>("");
+  const [ragQuery, setRagQuery] = useState("");
+  const [ragResults, setRagResults] = useState<RagCitation[]>([]);
 
   useEffect(() => {
     if (selected) {
@@ -41,6 +59,9 @@ export function ProjectsView({
       setName(selected.name);
       setDescription(selected.description);
       setSystemPrompt(selected.systemPrompt);
+      setFolderStatus("");
+      setRagQuery("");
+      setRagResults([]);
     } else {
       setName("");
       setDescription("");
@@ -172,17 +193,98 @@ export function ProjectsView({
               </div>
 
               <div className="field-group">
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <span className="field-label">{t.projectFilesHeading(selected.files.length)}</span>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => void onPickFiles(selected.id)}
-                  >
-                    <Upload size={14} />
-                    {t.attachLocalFiles}
-                  </button>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <span className="field-label">{t.projectFilesHeading(selected.files.length)}</span>
+                    <button
+                      type="button"
+                      className={`chip ${selected.ragEnabled !== false ? "ok" : ""}`}
+                      style={{ cursor: "pointer" }}
+                      onClick={() =>
+                        void onUpdateProject(selected.id, { ragEnabled: selected.ragEnabled === false })
+                      }
+                    >
+                      <BookOpen size={11} />
+                      {selected.ragEnabled !== false ? t.ragEnabledBadge : t.ragDisabledBadge}
+                    </button>
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={async () => {
+                        const res = await onPickFolder(selected.id);
+                        if (res.addedCount > 0 || res.skippedCount > 0) {
+                          setFolderStatus(t.ragFolderImported(res.addedCount, res.skippedCount));
+                        }
+                      }}
+                    >
+                      <FolderPlus size={14} />
+                      {t.indexLocalFolder}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => void onPickFiles(selected.id)}
+                    >
+                      <Upload size={14} />
+                      {t.attachLocalFiles}
+                    </button>
+                  </div>
                 </div>
+
+                {selected.folderPath || folderStatus ? (
+                  <div style={{ fontSize: 12, color: "var(--text-muted)", display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    {selected.folderPath ? <code>{selected.folderPath}</code> : null}
+                    {folderStatus ? <span style={{ color: "var(--ok)" }}>{folderStatus}</span> : null}
+                  </div>
+                ) : null}
+
+                {selected.files.length > 0 ? (
+                  <div className="rag-search-box">
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <input
+                        className="field-input"
+                        value={ragQuery}
+                        onChange={(e) => setRagQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && ragQuery.trim()) {
+                            void onSearchRag(selected.id, ragQuery.trim()).then(setRagResults);
+                          }
+                        }}
+                        placeholder={t.ragTestPlaceholder}
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                          if (ragQuery.trim()) {
+                            void onSearchRag(selected.id, ragQuery.trim()).then(setRagResults);
+                          }
+                        }}
+                      >
+                        <Search size={13} />
+                        {t.ragTestButton}
+                      </button>
+                    </div>
+                    {ragResults.length > 0 ? (
+                      <div className="rag-results-list scroller">
+                        {ragResults.map((c) => {
+                          const loc = c.page ? `${c.fileName} · p.${c.page}` : `${c.fileName}:L${c.startLine}-${c.endLine}`;
+                          return (
+                            <div key={c.id} className="rag-result-item">
+                              <div className="rag-result-head">
+                                <code>{loc}</code>
+                                <span style={{ color: "var(--text-muted)" }}>BM25 {c.score}</span>
+                              </div>
+                              <pre>{c.snippet.slice(0, 260)}</pre>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 {selected.files.length === 0 ? (
                   <div

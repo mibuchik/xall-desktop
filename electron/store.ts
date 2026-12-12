@@ -5,6 +5,7 @@ import path from "node:path";
 import { canonicalWorkspace } from "./workspacePolicy";
 import { normalizeEndpoint } from "./endpoints";
 import { removeArtifactFromMessageContent } from "../src/lib/artifacts";
+import { defaultModelsDir } from "./modelManager";
 import type {
   AppSettings,
   ChatMessage,
@@ -13,6 +14,7 @@ import type {
   CodeSession,
   EffortLevel,
   ExternalApiProvider,
+  MessageMetrics,
   Project,
   ProjectFile,
   SideQuestionRecord,
@@ -54,6 +56,7 @@ export function defaultSettings(): AppSettings {
   return {
     apiUrl: "http://127.0.0.1:8787",
     keyPath: path.join(xdgCfg, "xall-api", "personal.key"),
+    modelsDir: defaultModelsDir(),
     defaultModel: "xallmi-lem",
     defaultEffort: "high",
     megaThink: false,
@@ -292,6 +295,83 @@ export class DesktopStore {
     return t;
   }
 
+  forkThread(threadId: string, upToMessageId: string): ChatThread | null {
+    const source = this.getThread(threadId);
+    if (!source) return null;
+    const idx = source.messages.findIndex((m) => m.id === upToMessageId);
+    if (idx < 0) return null;
+    const now = Date.now();
+    const clonedMessages: ChatMessage[] = source.messages.slice(0, idx + 1).map((m) => ({
+      ...m,
+      id: `msg_${crypto.randomBytes(6).toString("hex")}`,
+      attachments: m.attachments ? m.attachments.map((a) => ({ ...a })) : undefined,
+      toolCalls: m.toolCalls ? m.toolCalls.map((tc) => ({ ...tc })) : undefined,
+      ragCitations: m.ragCitations ? m.ragCitations.map((c) => ({ ...c })) : undefined,
+      metrics: m.metrics ? { ...m.metrics } : undefined,
+    }));
+    const baseTitle = source.title.replace(/\s*\(branch\)\s*$/i, "").trim() || "New chat";
+    const forked: ChatThread = {
+      id: `thr_${crypto.randomBytes(8).toString("hex")}`,
+      title: `${baseTitle.slice(0, 44)} (branch)`,
+      projectId: source.projectId,
+      forkedFromThreadId: source.id,
+      forkedFromMessageId: upToMessageId,
+      model: source.model,
+      effort: source.effort,
+      megaThink: source.megaThink,
+      messages: clonedMessages,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.data.threads.unshift(forked);
+    this.persist();
+    return forked;
+  }
+
+  promoteCompareWinner(params: {
+    prompt: string;
+    answer: string;
+    thinking?: string;
+    model: string;
+    effort: EffortLevel;
+    metrics?: MessageMetrics;
+    projectId?: string | null;
+  }): ChatThread {
+    const now = Date.now();
+    const title = params.prompt.trim().replace(/\s+/g, " ").slice(0, 56) || "Compare winner";
+    const thread: ChatThread = {
+      id: `thr_${crypto.randomBytes(8).toString("hex")}`,
+      title,
+      projectId: params.projectId ?? null,
+      model: params.model,
+      effort: params.effort,
+      megaThink: this.data.settings.megaThink,
+      messages: [
+        {
+          id: `msg_${crypto.randomBytes(6).toString("hex")}`,
+          role: "user",
+          content: params.prompt,
+          createdAt: now,
+        },
+        {
+          id: `msg_${crypto.randomBytes(6).toString("hex")}`,
+          role: "assistant",
+          content: params.answer,
+          thinking: params.thinking || undefined,
+          model: params.model,
+          effort: params.effort,
+          metrics: params.metrics,
+          createdAt: now + 1,
+        },
+      ],
+      createdAt: now,
+      updatedAt: now + 1,
+    };
+    this.data.threads.unshift(thread);
+    this.persist();
+    return thread;
+  }
+
   deleteThread(threadId: string): boolean {
     const before = this.data.threads.length;
     this.data.threads = this.data.threads.filter((t) => t.id !== threadId);
@@ -439,6 +519,7 @@ export class DesktopStore {
       description: input.description.trim(),
       systemPrompt: input.systemPrompt.trim(),
       files: [],
+      ragEnabled: true,
       createdAt: now,
       updatedAt: now,
     };
@@ -449,7 +530,7 @@ export class DesktopStore {
 
   updateProject(
     projectId: string,
-    patch: Partial<Pick<Project, "name" | "description" | "systemPrompt">>,
+    patch: Partial<Pick<Project, "name" | "description" | "systemPrompt" | "ragEnabled" | "folderPath">>,
   ): Project | null {
     const p = this.getProject(projectId);
     if (!p) return null;
@@ -478,11 +559,20 @@ export class DesktopStore {
     if (!p) return null;
     const now = Date.now();
     for (const f of files) {
-      p.files.push({
-        ...f,
-        id: `pf_${crypto.randomBytes(5).toString("hex")}`,
-        addedAt: now,
-      });
+      const existingIdx = p.files.findIndex((item) => item.name === f.name);
+      if (existingIdx >= 0) {
+        p.files[existingIdx] = {
+          ...p.files[existingIdx],
+          ...f,
+          addedAt: now,
+        };
+      } else {
+        p.files.push({
+          ...f,
+          id: `pf_${crypto.randomBytes(5).toString("hex")}`,
+          addedAt: now,
+        });
+      }
     }
     p.updatedAt = now;
     this.persist();
