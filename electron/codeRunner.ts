@@ -1068,6 +1068,9 @@ export function normalizeCodeModelSpec(spec: string): string {
   if (trimmed === "xallbi-com") {
     return "xall-turbo/xallbi-com:latest";
   }
+  if (trimmed === "xallbi-nam") {
+    return "xall-turbo/xallbi-nam:latest";
+  }
 
   let normalized = trimmed.startsWith("xall/")
     ? `xall-turbo/${trimmed.slice("xall/".length)}`

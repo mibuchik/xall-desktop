@@ -756,20 +756,22 @@ export function App() {
     if (command === "model") {
       if (activeThread) {
         const low = args.toLowerCase();
-        const cycle = ["xallmi-lem", "xallmi-hom", "xallbi-ion", "xallbi-com"];
+        const cycle = ["xallbi-nam", "xallmi-lem", "xallmi-hom", "xallbi-ion", "xallbi-com"];
         const curIdx = cycle.indexOf(activeThread.model);
         const nextModel =
-          low.includes("com")
-            ? "xallbi-com"
-            : low.includes("ion") || low.includes("35")
-              ? "xallbi-ion"
-              : low.includes("hom")
-                ? "xallmi-hom"
-                : low.includes("auto")
-                  ? "xall-auto"
-                  : low.includes("lem") || low.includes("9")
-                    ? "xallmi-lem"
-                    : cycle[(curIdx + 1) % cycle.length];
+          low.includes("nam") || low.includes("73") || low.includes("moa")
+            ? "xallbi-nam"
+            : low.includes("com")
+              ? "xallbi-com"
+              : low.includes("ion") || low.includes("35")
+                ? "xallbi-ion"
+                : low.includes("hom")
+                  ? "xallmi-hom"
+                  : low.includes("auto")
+                    ? "xall-auto"
+                    : low.includes("lem") || low.includes("9")
+                      ? "xallmi-lem"
+                      : cycle[(curIdx + 1) % cycle.length];
         await handleUpdateActiveThread({ model: nextModel });
       }
       return true;

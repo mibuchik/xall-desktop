@@ -117,11 +117,13 @@ export function isBuiltInXaLLModel(model: string): boolean {
     m === "xallmi-hom" ||
     m === "xallbi-ion" ||
     m === "xallbi-com" ||
+    m === "xallbi-nam" ||
     m === "xall-auto" ||
     m.startsWith("xallmi-lem:") ||
     m.startsWith("xallmi-hom:") ||
     m.startsWith("xallbi-ion:") ||
     m.startsWith("xallbi-com:") ||
+    m.startsWith("xallbi-nam:") ||
     m.startsWith("xall-turbo/") ||
     m.startsWith("ollama/")
   );

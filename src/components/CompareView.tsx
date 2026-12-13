@@ -105,6 +105,7 @@ export function CompareView({
 
   const modelOptions = useMemo(() => {
     const builtIn = [
+      { value: "xallbi-nam", label: "XaLLbi NaM (73B MoA)", description: t.modelDescriptions["xallbi-nam"] },
       { value: "xallmi-hom", label: "XaLLmi HoM", description: t.modelDescriptions["xallmi-hom"] },
       { value: "xallmi-lem", label: "XaLLmi LeM", description: t.modelDescriptions["xallmi-lem"] },
       { value: "xallbi-com", label: "XaLLbi CoM", description: t.modelDescriptions["xallbi-com"] },

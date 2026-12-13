@@ -11,6 +11,7 @@ export interface ContextBudgetSnapshot {
 
 export function getModelContextLimit(model: string): number {
   const low = (model || "").toLowerCase();
+  if (low.includes("xallbi-nam") || low.includes("nam")) return 65_536;
   if (low.includes("xallbi-ion") || low.includes("ion")) return 1_048_576;
   if (low.includes("xallbi-com") || low.includes("com")) return 524_288;
   if (low.includes("xallmi-lem") || low.includes("lem")) return 524_288;

@@ -270,6 +270,7 @@ export function syncExternalProvidersToXallConfig(
 }
 
 const LOCAL_MODEL_LIMITS: Record<string, { context: number; output: number }> = {
+  "xallbi-nam:latest": { context: 65536, output: 16384 },
   "xallmi-lem:latest": { context: 524288, output: 16384 },
   "xallmi-hom:latest": { context: 262144, output: 16384 },
   "xallbi-ion:latest": { context: 1048576, output: 16384 },
