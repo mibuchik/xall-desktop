@@ -217,8 +217,12 @@ export function formatShortModelBadge(model: string, providers: readonly Externa
     const shortId = tail.split("/").pop() || tail;
     return shortId.length > 18 ? `${shortId.slice(0, 17)}…` : shortId;
   }
-  if (model.includes("ion")) return "IoN";
-  if (model.includes("auto")) return "Auto";
+  const low = model.toLowerCase();
+  if (low.includes("nam")) return "NaM";
+  if (low.includes("com")) return "CoM";
+  if (low.includes("ion")) return "IoN";
+  if (low.includes("hom")) return "HoM";
+  if (low.includes("auto")) return "Auto";
   return "LeM";
 }
 

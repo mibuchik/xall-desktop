@@ -149,7 +149,15 @@ export function recommendModelFits(
         ? { badge: "cpu-moe", noteRu: "1M нативно через --cpu-moe (15–20 t/s)", noteEn: "1M native via --cpu-moe (15–20 t/s)" }
         : { badge: "tight", noteRu: "Нужно 8+ ГБ VRAM для KV 1M", noteEn: "8+ GB VRAM needed for 1M KV" };
 
+  const nam: { badge: HardwareFitBadge; noteRu: string; noteEn: string } =
+    ramGb < 28
+      ? { badge: "insufficient", noteRu: "Нужно от 32 ГБ RAM (24.3 ГБ MoA)", noteEn: "Needs 32+ GB RAM (24.3 GB MoA)" }
+      : vramGb >= 7.5
+        ? { badge: "ideal", noteRu: "1M нативно через ClassLRU + UVA (69–76 t/s)", noteEn: "1M native via ClassLRU + UVA (69–76 t/s)" }
+        : { badge: "tight", noteRu: "Нужно 8+ ГБ VRAM для MoE кэша и 1M KV", noteEn: "8+ GB VRAM needed for MoE cache & 1M KV" };
+
   return {
+    "xallbi-nam": nam,
     "xallmi-hom": hom,
     "xallmi-lem": lem,
     "xallbi-com": com,

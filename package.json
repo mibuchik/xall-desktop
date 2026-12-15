@@ -1,8 +1,8 @@
 {
   "name": "xall-desktop",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
-  "description": "Cross-platform Linux (Wayland/X11) & Windows AI workspace for XaLLmi LeM, XaLLmi HoM, XaLLbi IoN, and XaLLbi CoM, with Chat, Artifacts, Projects, Code, local MCP, and Quick Entry",
+  "description": "Cross-platform Linux (Wayland/X11) & Windows AI workspace for XaLLbi NaM 73B (1M MoA), XaLLbi IoN/CoM, and XaLLmi LeM/HoM, with Chat, Artifacts, Projects, Code, local MCP, and Quick Entry",
   "license": "AGPL-3.0-or-later",
   "repository": {
     "type": "git",

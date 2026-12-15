@@ -60,6 +60,13 @@ describe("externalProviders pure helpers", () => {
     expect(slugifyProviderId("OpenAI", existing)).toBe("ext_openai_2");
     expect(providerEnvVarName("ext_open_router")).toBe("XALL_EXT_KEY_OPEN_ROUTER");
     expect(formatShortModelBadge("ext:ext_openrouter:deepseek/deepseek-r1")).toBe("deepseek-r1");
+    expect(formatShortModelBadge("xallbi-nam:latest")).toBe("NaM");
+    expect(formatShortModelBadge("xall-turbo/xallbi-nam:latest")).toBe("NaM");
+    expect(formatShortModelBadge("xallbi-com:latest")).toBe("CoM");
+    expect(formatShortModelBadge("xallbi-ion:latest")).toBe("IoN");
+    expect(formatShortModelBadge("xallmi-hom:latest")).toBe("HoM");
+    expect(formatShortModelBadge("xallmi-lem:latest")).toBe("LeM");
+    expect(formatShortModelBadge("xall-auto")).toBe("Auto");
   });
 
   it("omits XaLLmi LeM identity anchor for external models in Chat system prompt", () => {

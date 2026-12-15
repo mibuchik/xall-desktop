@@ -17,13 +17,24 @@ describe("apiClient chat system prompt and identity anchor", () => {
     expect(prompt).not.toMatch(/512K|35B-A3B|MTP|мультимодальное зрение/);
   });
 
-  it("returns dedicated identity anchors for XaLLmi HoM and XaLLbi CoM", () => {
+  it("returns dedicated XaLLbi NaM (73B) MoA flagship identity anchor for NaM models (never LeM)", () => {
+    for (const id of ["xallbi-nam", "xallbi-nam:latest", "xall-turbo/xallbi-nam:latest"]) {
+      const prompt = buildModelIdentityAnchor(id);
+      expect(prompt).toContain("XaLLbi NaM (73B)");
+      expect(prompt).toContain("Mixture of Architectures");
+      expect(prompt).not.toContain("XaLLmi LeM");
+    }
+  });
+
+  it("returns dedicated identity anchors for XaLLmi HoM and XaLLbi CoM (never LeM)", () => {
     const hom = buildModelIdentityAnchor("xallmi-hom");
     expect(hom).toContain("XaLLmi HoM (9B Compact)");
     expect(hom).toContain("XaLL AI");
+    expect(hom).not.toContain("XaLLmi LeM");
     const com = buildModelIdentityAnchor("xallbi-com");
     expect(com).toContain("XaLLbi CoM");
     expect(com).toContain("NOTICE.md");
+    expect(com).not.toContain("XaLLmi LeM");
   });
 
   it("keeps Chat system prompt completely free of agentic tools, subagents, and skill dumps", () => {
