@@ -489,7 +489,7 @@ const RU: UiStrings = {
   removeItem: (name) => `Удалить ${name}`,
 
   modelDescriptions: {
-    "xallbi-nam": "Флагман 73B MoA (Mixture of Architectures · 384 эксперта + MoD + MTP · кибербез и код)",
+    "xallbi-nam": "Флагман 73B MoA (1M контекст · 384 эксперта + MoD + MTP · 70–80 t/s · кибербез и код)",
     "xallmi-lem": "Полная 9B (5.6 ГБ) — лучший быстрый код и точность (12+ ГБ VRAM)",
     "xallmi-hom": "Компактная 9B (4.4 ГБ · 256K) — длинный контекст на 8 ГБ GPU",
     "xallbi-ion": "Полная MoE (31 ГБ) — максимум знаний без сжатия (32+ ГБ RAM)",
@@ -972,7 +972,7 @@ const EN: UiStrings = {
   removeItem: (name) => `Remove ${name}`,
 
   modelDescriptions: {
-    "xallbi-nam": "Flagship 73B MoA (Mixture of Architectures · 384 experts + MoD + MTP · pentest & code)",
+    "xallbi-nam": "Flagship 73B MoA (1M context · 384 experts + MoD + MTP · 70–80 t/s · pentest & code)",
     "xallmi-lem": "Full 9B (5.6 GB) — sharpest fast coding & accuracy (12+ GB VRAM)",
     "xallmi-hom": "Compact 9B (4.4 GB · 256K) — long context on 8 GB GPU",
     "xallbi-ion": "Full MoE (31 GB) — full 4-bit weights & knowledge (32+ GB RAM)",

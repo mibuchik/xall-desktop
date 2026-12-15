@@ -102,7 +102,7 @@ interface CodeWorkspaceProps {
 type AgentRunRecord = CodeRunRecord;
 
 const CODE_MODELS: Array<SelectOption<string>> = [
-  { value: "xall-turbo/xallbi-nam:latest", label: "XaLLbi NaM (73B MoA)", description: "64K · 384 эксперта · 55–76 tok/s" },
+  { value: "xall-turbo/xallbi-nam:latest", label: "XaLLbi NaM (73B MoA · 1M)", description: "1M · 384 эксперта · 70–80 tok/s" },
   { value: "xall-turbo/xallmi-lem:latest", label: "XaLLmi LeM (9B Full)", description: "512K · полная точность" },
   { value: "xall-turbo/xallmi-hom:latest", label: "XaLLmi HoM (9B Compact)", description: "256K · 4.4 ГБ" },
   { value: "xall-turbo/xallbi-ion:latest", label: "XaLLbi IoN (Full)", description: "1M · полные 4-бит" },

@@ -24,7 +24,7 @@ import { SelectMenu, type SelectOption } from "./SelectMenu";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 
 export const MODEL_OPTIONS = [
-  { value: "xallbi-nam", label: "XaLLbi NaM (73B MoA · Flagship)" },
+  { value: "xallbi-nam", label: "XaLLbi NaM (73B MoA · 1M Flagship)" },
   { value: "xallmi-lem", label: "XaLLmi LeM (9B Full)" },
   { value: "xallmi-hom", label: "XaLLmi HoM (9B Compact · 256K)" },
   { value: "xallbi-ion", label: "XaLLbi IoN (Full)" },
