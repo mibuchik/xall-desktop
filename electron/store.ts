@@ -417,13 +417,15 @@ export class DesktopStore {
     const now = Date.now();
     const s = this.data.settings;
     const lowDef = s.defaultModel.toLowerCase();
-    const defaultModelSpec = lowDef.includes("com")
-      ? "xall-turbo/xallbi-com:latest"
-      : lowDef.includes("ion")
-        ? "xall-turbo/xallbi-ion:latest"
-        : lowDef.includes("hom")
-          ? "xall-turbo/xallmi-hom:latest"
-          : "xall-turbo/xallmi-lem:latest";
+    const defaultModelSpec = lowDef.includes("nam")
+      ? "xall-turbo/xallbi-nam:latest"
+      : lowDef.includes("com")
+        ? "xall-turbo/xallbi-com:latest"
+        : lowDef.includes("ion")
+          ? "xall-turbo/xallbi-ion:latest"
+          : lowDef.includes("hom")
+            ? "xall-turbo/xallmi-hom:latest"
+            : "xall-turbo/xallmi-lem:latest";
     const session: CodeSession = {
       id: `code_${crypto.randomBytes(8).toString("hex")}`,
       title: opts?.title?.trim() || "New code chat",

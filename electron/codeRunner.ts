@@ -1209,6 +1209,9 @@ export class CodeAgentRunner {
     proc.stderr.setEncoding("utf-8");
     let stdoutBuf = "";
     let emittedSession = false;
+    let sawAnswer = false;
+    let sawTool = false;
+    let lastReasoning = "";
     const flushLine = (line: string) => {
       for (const ev of parseCodeRunJsonLine(line, runId)) {
         if (ev.chunk) ev.chunk = redact(ev.chunk);
@@ -1218,6 +1221,9 @@ export class CodeAgentRunner {
           if (emittedSession) continue;
           emittedSession = true;
         }
+        if (ev.type === "answer" && ev.chunk?.trim()) sawAnswer = true;
+        if (ev.type === "tool") sawTool = true;
+        if (ev.type === "reasoning" && ev.chunk?.trim()) lastReasoning = ev.chunk.trim();
         onEvent(ev);
       }
     };
@@ -1253,6 +1259,9 @@ export class CodeAgentRunner {
       if (stdoutBuf.trim()) {
         flushLine(stdoutBuf);
         stdoutBuf = "";
+      }
+      if ((code ?? 0) === 0 && !sawAnswer && !sawTool && lastReasoning) {
+        onEvent({ runId, type: "answer", chunk: lastReasoning });
       }
       this.active.delete(runId);
       onEvent({ runId, type: "exit", exitCode: code ?? 0 });

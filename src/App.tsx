@@ -510,8 +510,13 @@ export function App() {
             }
             const code = ev.exitCode ?? 0;
             const nextStatus = r.status === "error" || code !== 0 ? ("error" as const) : ("done" as const);
+            const fallbackAnswer =
+              nextStatus === "done" && !r.answer.trim() && r.tools.length === 0 && r.thinking.length > 0
+                ? r.thinking[r.thinking.length - 1].trim()
+                : r.answer;
             return {
               ...r,
+              answer: fallbackAnswer,
               status: nextStatus,
               exitCode: code,
               finishedAt: Date.now(),

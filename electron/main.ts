@@ -1218,6 +1218,10 @@ function registerIpcHandlers(): void {
       }
 
       const instructions = readWorkspaceInstructions(dir);
+      const worktreeRepoPrefix =
+        plan.effectiveWorktree && instructions.repoExists && instructions.repoContent.trim()
+          ? `[Workspace Instructions (${instructions.repoPath})]\n${instructions.repoContent.trim()}`
+          : undefined;
       const sender = event.sender;
       const extProviders = store.listExternalProviders();
       const extraEnv = providerSecrets.buildCodeEnvOverrides(extProviders, params.modelSpec);
@@ -1237,7 +1241,7 @@ function registerIpcHandlers(): void {
         dir,
         worktree: plan.effectiveWorktree,
         agent: plan.cliAgent,
-        systemPrefix: instructions.combined || undefined,
+        systemPrefix: worktreeRepoPrefix,
         policyGuard: plan.promptGuard,
         extraEnv,
         onEvent: (ev) => {

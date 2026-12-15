@@ -192,7 +192,11 @@ function RunCard({
         ? "var(--ok)"
         : "var(--danger)";
 
-  const cleanAnswer = run.answer.trim();
+  const cleanAnswer =
+    run.answer.trim() ||
+    (run.status === "done" && run.tools.length === 0 && run.thinking.length > 0
+      ? run.thinking[run.thinking.length - 1].trim()
+      : "");
   const cleanRawLog = run.output.trim();
   const hasTrace =
     run.thinking.length > 0 ||
@@ -233,13 +237,15 @@ function RunCard({
     ? `${extSpec.modelId} (${extSpec.provider.name})`
     : run.modelSpec.startsWith("ext_") && run.modelSpec.includes("/")
       ? run.modelSpec.slice(run.modelSpec.indexOf("/") + 1)
-      : lowSpec.includes("com")
-        ? "XaLLbi CoM"
-        : lowSpec.includes("ion")
-          ? "XaLLbi IoN"
-          : lowSpec.includes("hom")
-            ? "XaLLmi HoM"
-            : "XaLLmi LeM";
+      : lowSpec.includes("nam")
+        ? "XaLLbi NaM"
+        : lowSpec.includes("com")
+          ? "XaLLbi CoM"
+          : lowSpec.includes("ion")
+            ? "XaLLbi IoN"
+            : lowSpec.includes("hom")
+              ? "XaLLmi HoM"
+              : "XaLLmi LeM";
 
   return (
     <article className="code-turn">

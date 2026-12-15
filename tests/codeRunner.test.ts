@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  CodeAgentRunner,
   ShellTaskRunner,
   WorkspaceSnapshotTracker,
   buildUnifiedDiff,
@@ -278,5 +279,52 @@ describe("codeRunner git diff parser and path guard", () => {
     expect(parseCodeRunJsonLine("\u001b[0mplain fallback line", "run_1")).toEqual([
       { runId: "run_1", type: "stdout", chunk: "plain fallback line\n" },
     ]);
+  });
+
+  it("promotes final reasoning chunk to answer when CLI exits 0 without text or tool events", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-runner-promo-"));
+    tmpDirs.push(dir);
+    const fakeBin = path.join(dir, "fake-xall.sh");
+    fs.writeFileSync(
+      fakeBin,
+      [
+        "#!/usr/bin/env bash",
+        'echo \'{"type":"step_start","sessionID":"ses_promo1"}\'',
+        'echo \'{"type":"reasoning","part":{"text":"Привет! Готов помочь с кодом.\\n"}}\'',
+        'echo \'{"type":"step_finish"}\'',
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+
+    const prevBin = process.env.XALL_BIN;
+    process.env.XALL_BIN = fakeBin;
+    try {
+      const runner = new CodeAgentRunner();
+      const events: Array<{ type: string; chunk?: string; exitCode?: number }> = [];
+      await new Promise<void>((resolve) => {
+        runner.startRun({
+          runId: "run_promo",
+          dir,
+          prompt: "привет",
+          modelSpec: "xallbi-nam",
+          effort: "advanced",
+          megaThink: false,
+          onEvent: (ev) => {
+            events.push({ type: ev.type, chunk: ev.chunk, exitCode: ev.exitCode });
+            if (ev.type === "exit") resolve();
+          },
+        });
+      });
+
+      const answerIdx = events.findIndex((e) => e.type === "answer");
+      const exitIdx = events.findIndex((e) => e.type === "exit");
+      expect(answerIdx).toBeGreaterThan(-1);
+      expect(answerIdx).toBeLessThan(exitIdx);
+      expect(events[answerIdx].chunk).toBe("Привет! Готов помочь с кодом.");
+      expect(events[exitIdx].exitCode).toBe(0);
+    } finally {
+      if (prevBin === undefined) delete process.env.XALL_BIN;
+      else process.env.XALL_BIN = prevBin;
+    }
   });
 });
