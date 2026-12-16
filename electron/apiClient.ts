@@ -107,6 +107,26 @@ export function buildChatSystemPrompt(model: string, project?: Project, userQuer
   return buildChatSystemPromptWithRag(model, project, userQuery).systemPrompt;
 }
 
+export function resolveChatMaxTokens(effort: EffortLevel, megaThink = false): number {
+  if (megaThink || effort === "over_ultra") return 16384;
+  switch (effort) {
+    case "ultra_low":
+      return 2048;
+    case "low":
+      return 3072;
+    case "advanced":
+      return 4096;
+    case "high":
+      return 8192;
+    case "mega":
+      return 10240;
+    case "ultra":
+      return 12288;
+    default:
+      return 8192;
+  }
+}
+
 function computeStreamMetrics(params: {
   startedAt: number;
   firstTokenAt: number | null;
@@ -654,7 +674,7 @@ export class XaLLApiClient {
         model,
         effort,
         mega_think: megaThink,
-        max_tokens: effort === "ultra_low" ? 2048 : 6144,
+        max_tokens: resolveChatMaxTokens(effort, megaThink),
         stream: true,
         system: systemPrompt,
         messages: anthMessages,
@@ -812,7 +832,7 @@ export class XaLLApiClient {
         const url = base.endsWith("/v1") ? `${base}/messages` : `${base}/v1/messages`;
         const serialized = JSON.stringify({
           model: modelId,
-          max_tokens: effort === "ultra_low" ? 2048 : 8192,
+          max_tokens: resolveChatMaxTokens(effort, false),
           stream: true,
           system: systemPrompt,
           messages: buildAnthropicMessages(history),
@@ -870,7 +890,7 @@ export class XaLLApiClient {
           ...(systemPrompt.trim() ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
           contents: buildGeminiContents(history),
           generationConfig: {
-            maxOutputTokens: effort === "ultra_low" ? 2048 : 8192,
+            maxOutputTokens: resolveChatMaxTokens(effort, false),
           },
         });
         const resp = await fetch(url, {
@@ -931,7 +951,7 @@ export class XaLLApiClient {
         const serialized = JSON.stringify({
           model: modelId,
           messages: buildOpenAiMessages(systemPrompt, history),
-          max_tokens: effort === "ultra_low" ? 2048 : 8192,
+          max_tokens: resolveChatMaxTokens(effort, false),
           stream: true,
         });
         const resp = await fetch(url, {

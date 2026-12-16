@@ -327,4 +327,46 @@ describe("codeRunner git diff parser and path guard", () => {
       else process.env.XALL_BIN = prevBin;
     }
   });
+
+  it("never leaks internal chain-of-thought monologue into answer when CLI stops mid-thought", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xall-runner-cot-"));
+    tmpDirs.push(dir);
+    const fakeBin = path.join(dir, "fake-xall-cot.sh");
+    fs.writeFileSync(
+      fakeBin,
+      [
+        "#!/usr/bin/env bash",
+        `printf '%s\\n' '{"type":"step_start","sessionID":"ses_cot"}'`,
+        `printf '%s\\n' '{"type":"reasoning","part":{"text":"The user wants me to inspect the router. Let me think step by step about the network."}}'`,
+        `printf '%s\\n' '{"type":"step_finish"}'`,
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+
+    const prevBin = process.env.XALL_BIN;
+    process.env.XALL_BIN = fakeBin;
+    try {
+      const runner = new CodeAgentRunner();
+      const events: Array<{ type: string; chunk?: string }> = [];
+      await new Promise<void>((resolve) => {
+        runner.startRun({
+          runId: "run_cot_block",
+          dir,
+          prompt: "test",
+          modelSpec: "xallbi-nam",
+          effort: "over_ultra",
+          megaThink: true,
+          onEvent: (ev) => {
+            events.push({ type: ev.type, chunk: ev.chunk });
+            if (ev.type === "exit") resolve();
+          },
+        });
+      });
+      expect(events.some((e) => e.type === "reasoning")).toBe(true);
+      expect(events.some((e) => e.type === "answer")).toBe(false);
+    } finally {
+      if (prevBin === undefined) delete process.env.XALL_BIN;
+      else process.env.XALL_BIN = prevBin;
+    }
+  });
 });

@@ -1109,6 +1109,14 @@ function redactCodeToolStep(step: NonNullable<CodeRunEvent["toolStep"]>, redact:
   };
 }
 
+const INTERNAL_COT_RE =
+  /(?:^|\b)(?:the user (?:wants|asked|says|is asking)|let me (?:think|check|recompute|analyze|verify)|actually,\s*let(?:'s| me)|i need to (?:check|think|solve|stop)|hmm,\s*(?:let|maybe|but)|пользователь просит|давай(?:те)? подумаем|сначала проверю)\b/i;
+
+function isPromotableShortDirectReply(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.length > 0 && trimmed.length <= 320 && !INTERNAL_COT_RE.test(trimmed);
+}
+
 export class CodeAgentRunner {
   private active = new Map<string, ChildProcessWithoutNullStreams>();
 
@@ -1260,7 +1268,7 @@ export class CodeAgentRunner {
         flushLine(stdoutBuf);
         stdoutBuf = "";
       }
-      if ((code ?? 0) === 0 && !sawAnswer && !sawTool && lastReasoning) {
+      if ((code ?? 0) === 0 && !sawAnswer && !sawTool && isPromotableShortDirectReply(lastReasoning)) {
         onEvent({ runId, type: "answer", chunk: lastReasoning });
       }
       this.active.delete(runId);
